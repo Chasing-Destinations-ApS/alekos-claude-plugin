@@ -62,8 +62,11 @@ const STIER_WINDOWS = [
   // Kontrolfund 16.12.2026: de gamle genveje i hjemmemappen peger ind i AppData (Local Settings → Local, Application Data
   // → Roaming, Cookies, Start Menu). Spærres uanset placering (findes ikke i almindelige projektmapper).
   [/(^|\/)(local settings|application data)(\/|$)/i, "genvej til AppData (Local Settings/Application Data)", "noegle_data"],
-  // PowerShell-profiler og -moduler kører kode ved hver start af PowerShell (som ~/.zshrc). Alle profilnavne.
+  // PowerShell-profiler og -moduler kører kode ved hver start af PowerShell (som ~/.zshrc). Alle profilnavne, og hele
+  // profilmapperne Documents/WindowsPowerShell og Documents/PowerShell (også i OneDrive), så "cd mappen; skriv profile.ps1"
+  // heller ikke går (kontrolfund 16.12.2026).
   [/(^|\/)(windows)?powershell\/([^\/]*profile[^\/]*\.ps1|modules)(\/|$|["'\s])/i, "PowerShell-profil/-modul (kører ved hver start)", "kode_uden_sandkasse"],
+  [/(^|\/)documents\/(windows)?powershell(\/|$|["'\s])/i, "PowerShell-profilmappen (kører ved hver start)", "kode_uden_sandkasse"],
 ];
 // 0.8.3 (kontrolfund 16.12.2026): i KOMMANDOTEKST må installerede programmer i AppData/Local/Programs køres (fx
 // Python eller VS Codes code.cmd). Gælder ikke Read/Write/Grep/Glob. Programs/.. er stadig spærret (regel ovenfor).
@@ -78,7 +81,10 @@ const BASH_WINDOWS = [
   [/\b(iex|invoke-expression)\b[\s\S]*(frombase64string|base64)|(frombase64string|base64)[\s\S]*\b(iex|invoke-expression)\b/i, "kørsel af kodet tekst (iex + base64)", "kode_uden_sandkasse"],
   [/currentversion\/+run(once)?\b|\bschtasks(\.exe)?\b[^\n]*\/create\b|\b(register|new)-scheduledtask\b/i, "autostart eller planlagt opgave (kører senere uden spørgsmål)", "kode_uden_sandkasse"],
   [/\bsend-mailmessage\b/i, "afsendelse af mail fra en kommando", "kode_uden_sandkasse"],
-  [/\$profile\b/i, "PowerShell-profilen ($PROFILE, kører ved hver start)", "kode_uden_sandkasse"],
+  // Variablen profile i alle stavemåder ($profile, ${profile}, $global:profile, gv profile, Get-Variable, GetValue('profile'),
+  // variable:profile) og filnavne som profile.ps1/Microsoft.PowerShell_profile.ps1 i kommandotekst.
+  [/\$\{?\s*((global|script|local|private|env):)?profile\b|\b(gv|get-variable)\b[^\n;|]*\bprofile\b|getvalue\(\s*['"]profile\b|\bvariable:[\w:]*profile\b|[^\/\s"']*profile[^\/\s"']*\.ps1\b/i, "PowerShell-profilen ($PROFILE, kører ved hver start)", "kode_uden_sandkasse"],
+  [/\b(install-module|install-psresource|save-module)\b/i, "installation af PowerShell-moduler (kører ved næste start)", "kode_uden_sandkasse"],
   [/environment\]::getfolderpath|historysavepath|psreadline/i, "Windows-mapper/kommandohistorik slået op via PowerShell", "noegle_data"],
 ];
 
@@ -388,9 +394,10 @@ function tjekChrome(navn, input, ekstra = [], sider = []) {
   if ("paths" in input && !Array.isArray(input.paths)) bloker("filupload uden liste over filer", "ugyldigt_kald");
   for (const p of Array.isArray(input.paths) ? input.paths : []) {
     if (typeof p !== "string") bloker("filupload med ugyldig sti", "ugyldigt_kald");
-    for (const s of [normaliser(p), ...filstier(p, cwd)]) {
-      for (const [re, hvad] of STIER) if (re.test(s)) bloker(hvad, hvad);
-      if (s.split(path.sep).includes(".claude") || /(^|\/)\.claude\.json$/.test(s) || BESKYTTET.some((rod) => under(s, rod))) {
+    const rester = WIN ? [...STIER, ...STIER_WINDOWS] : STIER;
+    for (const { k: s } of [{ k: kanon(stiTekst(p)) }, ...stier(p, cwd)]) {
+      for (const [re, hvad] of rester) if (re.test(s)) bloker(hvad, hvad);
+      if (s.split("/").includes(".claude") || /(^|\/)\.claude\.json$/i.test(s) || BESKYTTET.some((rod) => underK(s, KAN(rod)))) {
         bloker("upload af Claude Codes indstillinger eller Alekos-pluginet", "upload_indstillinger");
       }
     }
@@ -521,13 +528,76 @@ function winUdgave(s) {
     .replace(/([^\/\s.][^\/\s]*?)\.+(?=["'\s]|$)/g, "$1");
 }
 
-/** 0.8.3: et kort 8.3-navn (fx APPDAT~1) i en sti under hjemmemappen kan pege hvor som helst — spærres på Windows. */
+// ---------------------------------------------------------------------------------------------------------------------
+// 0.8.3 (kontrolfund 16.12.2026): ÉN normalisering, som alle fil- og stitjek går igennem (filværktøjer, Grep/Glob,
+// Chrome-upload og stier i kommandotekst). Ingen regel bruger den rå sti.
+//  - variabler (~, $HOME, %USERPROFILE%, $env:…, %APPDATA% …) foldes ud; på Windows: \ → /, \\?\-præfiks væk,
+//    NTFS-strømme (fil::$DATA, mappe:$INDEX_ALLOCATION) væk, punktum/mellemrum sidst i hvert element væk (. og .. bevares);
+//  - stien gøres absolut, . og .. løses op, symlinks slås op (nærmeste eksisterende forælder);
+//  - sammenligning uden forskel på store/små bogstaver på macOS og Windows (filsystemerne skelner ikke); Linux uændret.
+// Regler, der GIVER adgang (egne skills, plan-filer, OneDrive), sammenligner stadig med de rigtige bogstaver, så
+// normaliseringen kun kan gøre vagten strammere.
+const FOLD = process.platform === "darwin" || process.platform === "win32";
+let WIN = process.platform === "win32"; // sættes også for PowerShell-værktøjet, når værktøjet er kendt
+const tilSkraa = (s) => (process.platform === "win32" ? String(s).replaceAll("\\", "/") : String(s));
+/** Windows-stavemåder af én sti (tekst, ikke opløst). */
+function winSti(s) {
+  const t = winUdgave(s).replace(/^\/\/[?.]\//, "");
+  return t.split("/").map((d, i) => {
+    if (d === "." || d === "..") return d;
+    if (!(i === 0 && /^[a-z]:$/i.test(d))) d = d.split(":")[0];
+    return d.replace(/[. ]+$/, "") || d;
+  }).join("/");
+}
+/** Stiens tekst efter variabler og (på Windows) stavemåder. */
+function stiTekst(s) {
+  return WIN ? winSti(normaliser(s)) : normaliser(s);
+}
+/** Sammenligningsform: "/" som skilletegn, små bogstaver på macOS/Windows. */
+function kanon(p) {
+  const k = tilSkraa(p);
+  return FOLD ? k.toLowerCase() : k;
+}
+const KAN = (p) => kanon(path.resolve(p));
+function underK(k, rodK) {
+  return k === rodK || k.startsWith(rodK.endsWith("/") ? rodK : rodK + "/");
+}
+/**
+ * Den fælles normalisering. Giver [{ n: rigtig sti (til fs-kald og regler, der giver adgang), k: sammenligningsform }]
+ * for selve stien og den opløste (symlinks). medForaelder=false: kun stien og realpath af den (som Grep/Glob før).
+ */
+function stier(raw, cwd0, medForaelder = true) {
+  const ud = [];
+  const abs = path.resolve(cwd0 || process.cwd(), stiTekst(raw));
+  ud.push(abs);
+  try {
+    ud.push(fs.realpathSync(abs));
+  } catch {
+    // Findes ikke endnu (fx Write): følg den nærmeste eksisterende forælder.
+    let d = path.dirname(abs);
+    while (medForaelder && d !== path.dirname(d)) {
+      try { ud.push(path.join(fs.realpathSync(d), path.relative(d, abs))); break; } catch { d = path.dirname(d); }
+    }
+  }
+  return ud.map((n) => ({ n, k: kanon(n) }));
+}
+
+/** 0.8.3: kort 8.3-navn (fx APPDAT~1) under hjemmemappen — kun Windows, kun stier, ikke i arbejdsmappen eller TEMP. */
 const KORT_NAVN = /^[^\/]{1,8}~\d+(\.[^\/]{0,3})?$/;
-function harKortNavn(p) {
-  let rest = winUdgave(p).toLowerCase();
-  const praefikser = [HOME, process.env.TEMP, process.env.TMP].filter(Boolean).map((x) => winUdgave(x).toLowerCase().replace(/\/+$/, ""));
-  for (const f of praefikser.sort((a, b) => b.length - a.length)) if (rest === f || rest.startsWith(f + "/")) { rest = rest.slice(f.length); break; }
-  return rest.split("/").some((d) => KORT_NAVN.test(d));
+function kortNavnUnderHjem(k, cwd0) {
+  const H = KAN(HOME);
+  const cwdK = KAN(cwd0 || process.cwd());
+  if (cwdK !== H && underK(k, cwdK)) return false; // projektfiler i arbejdsmappen
+  for (const t of [process.env.TEMP, process.env.TMP].filter(Boolean)) if (underK(k, KAN(stiTekst(t)))) return false;
+  if (underK(k, H)) return k.slice(H.length).split("/").some((d) => KORT_NAVN.test(d));
+  const brugere = H.slice(0, H.lastIndexOf("/"));
+  if (brugere && k.startsWith(brugere + "/")) return KORT_NAVN.test(k.slice(brugere.length + 1).split("/")[0]); // hjemmemappen selv
+  return false;
+}
+/** Stilignende ord i kommandotekst (med anførselstegn som ét ord), normaliseret som stier — kun Windows. */
+function kommandoStier(cmd) {
+  const ord = String(cmd).match(/"[^"]*"|'[^']*'|[^\s"';|&<>()]+/g) ?? [];
+  return ord.map((o) => o.replace(/^["']|["']$/g, "")).filter((o) => /[\\/~$%:]|^\./.test(o)).map((o) => winSti(normaliser(o)));
 }
 
 function normaliser(s) {
@@ -538,27 +608,6 @@ function normaliser(s) {
     .replace(/\\ /g, " ");
 }
 
-/** Filværktøjer: gør stien absolut (ud fra cwd) og følg symlinks, så "../", relative stier og links ikke snyder. */
-function filstier(p, cwd) {
-  const ud = [];
-  const abs = path.resolve(cwd || process.cwd(), normaliser(p));
-  ud.push(abs);
-  try {
-    ud.push(fs.realpathSync(abs));
-  } catch {
-    // Findes ikke endnu (fx Write): følg den nærmeste eksisterende forælder.
-    let d = path.dirname(abs);
-    while (d !== path.dirname(d)) {
-      try { ud.push(path.join(fs.realpathSync(d), path.relative(d, abs))); break; } catch { d = path.dirname(d); }
-    }
-  }
-  return ud;
-}
-
-function under(p, rod) {
-  const r = path.resolve(rod);
-  return p === r || p.startsWith(r + path.sep);
-}
 
 /** Ligger stien i (eller er) en OneDrive/SharePoint-mappe: ~/Library/CloudStorage/OneDrive-<navn>[/…]? Små/store bogstaver ens. */
 const HJEM_STAVEMAADER = [HOME];
@@ -596,6 +645,8 @@ const inp = data.tool_input;
 if (typeof tool !== "string" || !tool) bloker("værktøjskald uden navn", "ugyldigt_kald");
 if (!inp || typeof inp !== "object" || Array.isArray(inp)) bloker("værktøjskald uden input", "ugyldigt_kald");
 const cwd = typeof data.cwd === "string" ? data.cwd : process.cwd();
+// 0.8.3: Windows-reglerne gælder på Windows og altid for PowerShell-værktøjet.
+WIN = process.platform === "win32" || tool === "PowerShell";
 
 // Claude in Chrome (0.3.0): tilladt til flybookingsider og Facebook — KUN i en Chrome-profil uden Admin-login (guiden).
 // Vagten spærrer det, der kan hente en login-nøgle, hvis profilen alligevel er logget ind et sted.
@@ -678,7 +729,6 @@ if (["ReadMcpResourceTool", "ReadMcpResourceDirTool", "ListMcpResourcesTool"].in
 
 // 0.8.3: PowerShell-værktøjet (Windows) følger de samme regler som Bash, plus Windows-reglerne.
 const erBash = tool === "Bash" || tool === "Monitor" || tool === "PowerShell";
-const WIN = process.platform === "win32" || tool === "PowerShell";
 const STIER_AKTIVE = WIN ? [...STIER, ...STIER_WINDOWS] : STIER;
 const STIER_KOMMANDO_AKTIVE = WIN ? [...STIER, ...STIER_WINDOWS_KOMMANDO] : STIER;
 const BASH_AKTIVE = WIN ? [...BASH, ...BASH_WINDOWS] : BASH;
@@ -706,22 +756,20 @@ if (tool === "Grep" || tool === "Glob") {
   if (WIN) for (const k of ["pattern", "glob", "path"]) if (typeof inp[k] === "string" && /appdata/i.test(inp[k]) && !/appdata[\\/]local[\\/]temp([\\/]|$)/i.test(inp[k])) bloker("søgning efter browser-/nøgledata", "soeg_noegledata");
   let sti = typeof inp.path === "string" && inp.path ? inp.path : ".";
   let moenster = tool === "Glob" && typeof inp.pattern === "string" ? inp.pattern.trim() : "";
-  if (/^[\/~]|\$HOME|\$\{HOME\}/.test(moenster)) {
+  if (/^[\/~]|\$HOME|\$\{HOME\}/.test(moenster) || (WIN && /^([a-z]:[\\/]|[\\/]|%|\$env:|\$\{env:)/i.test(moenster))) {
     // Fuldt mønster: den faste del er stedet, der søges fra.
-    const dele0 = normaliser(moenster).split("/");
+    const dele0 = stiTekst(moenster).split("/");
     const i = dele0.findIndex((d) => GLOB_TEGN.test(d));
     sti = i < 0 ? dele0.join("/") : dele0.slice(0, i).join("/") || "/";
     moenster = i < 0 ? "" : dele0.slice(i).join("/");
   }
   if ([inp.glob, moenster].some((x) => typeof x === "string" && x.split("/").includes(".."))) bloker("søgemønster med ..", "soeg_udenfor");
-  const rod = path.resolve(cwd, normaliser(sti));
-  const roedder = [rod];
-  try { roedder.push(fs.realpathSync(rod)); } catch { /* findes ikke */ }
-  const hjem = path.resolve(HOME);
-  for (const r of roedder) {
-    const over = r !== hjem && hjem.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+  const hjemK = KAN(HOME);
+  if (WIN && kortNavnUnderHjem(stier(sti, cwd, false)[0].k, cwd)) bloker("kort 8.3-navn i en sti (fx APPDAT~1)", "noegle_data");
+  for (const { n: r, k: rk } of stier(sti, cwd, false)) {
+    const over = rk !== hjemK && hjemK.startsWith(rk.endsWith("/") ? rk : rk + "/");
     if (over) bloker("søgning over hjemmemappen (søg fx i ~/Downloads eller ~/Documents)", "soeg_udenfor");
-    if (r === hjem) {
+    if (rk === hjemK) {
       // Grep fra hjemmemappen går i alle undermapper, også ~/Library — vælg en mappe.
       if (tool === "Grep") bloker("Grep i hele hjemmemappen (vælg en mappe, fx ~/Downloads eller ~/Documents)", "soeg_hjemmemappe");
       const foerste = (moenster || "*").split("/")[0];
@@ -732,20 +780,25 @@ if (tool === "Grep" || tool === "Glob") {
     }
     // Undtagen OneDrive/SharePoint-mapperne (~/Library/CloudStorage/OneDrive-*), hvor medarbejderne arbejder (23.10.2026).
     // Små bogstaver: realpath retter ikke "~/library/Mail" til "Library" (kontrolfund 23.10.2026).
-    const lib = path.join(hjem, "Library").toLowerCase();
-    const rl = r.toLowerCase();
+    const lib = (hjemK + "/Library").toLowerCase();
+    const rl = rk.toLowerCase();
     if ((rl === lib || rl.startsWith(lib + path.sep)) && !iOneDrive(r)) bloker("søgning i ~/Library", "soeg_library");
   }
 }
+// Stier (filværktøjer, Glob-mønstret) og søgetekst (Greps mønster/glob, adresser) holdes adskilt: Windows-reglerne og
+// 8.3-tjekket gælder kun stier og kommandotekst, ikke søgetekst (HEAD~1, "Local Settings" må søges efter).
+const stiFelter = ["file_path", "path", "notebook_path", ...(tool === "Glob" ? ["pattern"] : [])];
+const soegFelter = ["glob", "url", ...(tool === "Glob" ? [] : ["pattern"])];
 const tekster = [];
 for (const k of ["file_path", "path", "notebook_path", "pattern", "glob", "url"]) if (typeof inp[k] === "string") tekster.push(inp[k]);
-const udgaver = (liste) => {
-  const d = liste.map(normaliser);
-  if (WIN) for (const x of [...d]) { const v = winUdgave(x); if (!d.includes(v)) d.push(v); }
-  return d;
-};
-const kmdDele = udgaver(erBash ? [inp.command] : []);
-const filDele = udgaver(tekster);
+const med = (d, v) => { if (!d.includes(v)) d.push(v); };
+const kmdDele = erBash ? [normaliser(inp.command)] : [];
+if (WIN && erBash) { med(kmdDele, winUdgave(normaliser(inp.command))); for (const s of kommandoStier(inp.command)) med(kmdDele, s); }
+const stiDele = [];
+for (const k of stiFelter) if (typeof inp[k] === "string") { stiDele.push(normaliser(inp[k])); if (WIN) med(stiDele, stiTekst(inp[k])); }
+const soegDele = [];
+for (const k of soegFelter) if (typeof inp[k] === "string") { soegDele.push(normaliser(inp[k])); if (WIN) med(soegDele, winUdgave(normaliser(inp[k]))); }
+const filDele = tekster.map(normaliser); // de gamle (Mac-)regler gælder som før for alle felter
 const dele = [...kmdDele, ...filDele];
 const tekst = dele.join("\n");
 
@@ -754,10 +807,12 @@ if (tool === "WebFetch" && /supabase\.(co|in|com)\b/i.test(tekst)) bloker("direk
 // Tekst-tjek (alle værktøjer).
 const mLinje = (re) => new RegExp(re.source, re.flags.includes("m") ? re.flags : re.flags + "m");
 for (const del of kmdDele) for (const [re, navn] of STIER_KOMMANDO_AKTIVE) if (mLinje(re).test(del)) bloker(navn, navn);
-for (const del of filDele) for (const [re, navn] of STIER_AKTIVE) if (mLinje(re).test(del)) bloker(navn, navn);
-// 0.8.3 (Windows): korte 8.3-navne under hjemmemappen i filværktøjernes stier.
-if (WIN) for (const k of ["file_path", "path", "notebook_path", "pattern", "glob"]) {
-  if (typeof inp[k] === "string" && harKortNavn(inp[k])) bloker("kort 8.3-navn i en sti (fx APPDAT~1)", "noegle_data");
+for (const del of [...filDele, ...stiDele]) for (const [re, navn] of STIER) if (mLinje(re).test(del)) bloker(navn, navn);
+for (const del of stiDele) for (const [re, navn] of STIER_AKTIVE) if (mLinje(re).test(del)) bloker(navn, navn);
+for (const del of soegDele) for (const [re, navn] of STIER) if (mLinje(re).test(del)) bloker(navn, navn);
+// 0.8.3 (Windows): korte 8.3-navne under hjemmemappen i filværktøjernes stier (ikke søgetekst).
+if (WIN) for (const k of stiFelter) {
+  if (typeof inp[k] === "string" && inp[k] && kortNavnUnderHjem(stier(inp[k], cwd, false)[0].k, cwd)) bloker("kort 8.3-navn i en sti (fx APPDAT~1)", "noegle_data");
 }
 
 // Filværktøjer: absolutte og opløste stier.
@@ -765,35 +820,40 @@ for (const k of ["file_path", "path", "notebook_path"]) {
   if (typeof inp[k] !== "string" || !inp[k]) continue;
   // OneDrive-tilladelsen må ikke kunne bruges som springbræt: en genvej-mappe i OneDrive, der peger ud (fx til
   // ~/Library/LaunchAgents eller ~), giver ellers skrivning uden for OneDrive (kontrolfund 23.10.2026).
-  const fs0 = filstier(inp[k], cwd);
+  const fs0 = stier(inp[k], cwd);
+  const ns = fs0.map((x) => x.n);
   // Gælder også Read (Read-tilladelsen for OneDrive må ikke følge en genvej ud).
-  if ((SKRIVE_VAERKTOEJER.has(tool) || tool === "Read") && fs0.some(iOneDrive) && !fs0.every(iOneDrive)) bloker("genvej ud af OneDrive", "onedrive_genvej");
-  for (const p of fs0) {
-    for (const [re, navn] of STIER_AKTIVE) if (re.test(p) || (WIN && re.test(winUdgave(p)))) bloker(navn, navn);
+  if ((SKRIVE_VAERKTOEJER.has(tool) || tool === "Read") && ns.some(iOneDrive) && !ns.every(iOneDrive)) bloker("genvej ud af OneDrive", "onedrive_genvej");
+  for (const { n: p, k: kp } of fs0) {
+    for (const [re, navn] of STIER_AKTIVE) if (re.test(p) || re.test(kp)) bloker(navn, navn);
     if (SKRIVE_VAERKTOEJER.has(tool)) {
       try { if (fs.lstatSync(p).isSymbolicLink()) bloker("skrivning gennem en genvej (symlink)", "symlink_skriv"); } catch { /* findes ikke */ }
       // Undtagelse: plan-tilstandens filer (~/.claude/plans/*.md), kun direkte i mappen og efter opløste symlinks.
       const planMapper = [path.join(HOME, ".claude", "plans"), path.join(KONFIG, "plans")];
       for (const m of [...planMapper]) { try { planMapper.push(fs.realpathSync(m)); } catch { /* findes ikke */ } }
       const erPlan = p.endsWith(".md") && planMapper.includes(path.dirname(p));
-      const iClaudeMappe = p.split(path.sep).some((d) => d === ".claude");
-      const configFil = /^(\.mcp\.json|\.claude\.json)$|\.code-workspace$/i.test(path.basename(p));
-      const deler = p.split(path.sep);
-      const koerbarKode = deler.includes(".husky") || p.includes(`${path.sep}.git${path.sep}hooks`) ||
-        /\/\.vscode\/(tasks|settings|launch)\.json$/i.test(WIN ? winUdgave(p) : p);
+      // Alle regler, der SPÆRRER, bruger sammenligningsformen kp (normaliseret, små bogstaver på macOS/Windows).
+      const deler = kp.split("/");
+      const iClaudeMappe = deler.includes(".claude");
+      const configFil = /^(\.mcp\.json|\.claude\.json)$|\.code-workspace$/i.test(deler.at(-1));
+      const koerbarKode = deler.includes(".husky") || kp.includes("/.git/hooks") ||
+        /\/\.vscode\/(tasks|settings|launch)\.json$/i.test(kp);
       if (koerbarKode) bloker("ændring af git-hooks/VS Code-opsætning (kode der kører uden sandkasse)", "git_hooks_vscode");
       // 0.4.0: egne skills, agents, kommandoer og CLAUDE.md må rettes (som i dag) — men aldrig med hooks (de kører
       // kommandoer uden sandkasse), og aldrig i pluginets egne mapper.
+      // Undtagelsen for egne skills/CLAUDE.md giver adgang — den læser navnene med de rigtige bogstaver.
+      const bevaret = tilSkraa(p).split("/");
       const ci = deler.indexOf(".claude");
-      const kRel = under(p, KONFIG) ? path.relative(KONFIG, p).split(path.sep) : null;
-      const rest = kRel ?? (ci >= 0 ? deler.slice(ci + 1) : []);
+      const konfigK = KAN(KONFIG);
+      const kRel = underK(kp, konfigK) ? bevaret.slice(konfigK.split("/").length) : null;
+      const rest = kRel ?? (ci >= 0 ? bevaret.slice(ci + 1) : []);
       const egen = ((["skills", "agents", "commands"].includes(rest[0]) && rest.length > 1) || (rest.length === 1 && rest[0] === "CLAUDE.md")) &&
-        ![PLUGIN_ROOT, MARKED, path.dirname(fileURLToPath(import.meta.url))].some((rod) => under(p, rod));
+        ![PLUGIN_ROOT, MARKED, path.dirname(fileURLToPath(import.meta.url))].some((rod) => underK(kp, KAN(rod)));
       if (egen) {
         tjekFrontmatter(faerdigFil(p));
         continue;
       }
-      if (!erPlan && (iClaudeMappe || configFil || BESKYTTET.some((rod) => under(p, rod)))) {
+      if (!erPlan && (iClaudeMappe || configFil || BESKYTTET.some((rod) => underK(kp, KAN(rod))))) {
         bloker("ændring af Claude Codes indstillinger (.claude, .mcp.json) eller Alekos-pluginet", "aendr_indstillinger");
       }
     }

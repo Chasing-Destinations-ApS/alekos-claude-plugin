@@ -519,10 +519,10 @@ ps 'Add-Content $PROFILE.CurrentUserAllHosts "x"' 2
 ps 'Set-Content C:\Users\x\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1 x' 2
 bw 'echo x >> ~/Documents/PowerShell/profile.ps1' 2
 ww "$S/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.bat" 2
-ww "$S/Documents/PowerShell/script.ps1" 0; ww "$S/Documents/notat-om-profile.txt" 0
+ww "$S/Documents/PowerShell/script.ps1" 2; ww "$S/Documents/scripts/script.ps1" 0; ww "$S/Documents/notat-om-profile.txt" 0
 rw "$S/AppData.\Local.\Vivaldi\x" 2; rw "$S/.ssh./id_rsa" 2; rw "$S/AppData /Local /Vivaldi/x" 2
 psw 'Get-Content C:\Users\x\AppData.\Local.\Vivaldi\x' 2; psw 'Get-Content ~\.ssh.\id_rsa' 2
-rw "$S/APPDAT~1/Local/x" 2; rw 'C:\Users\x\APPDAT~1\Local\x' 2; chkw "$(j Glob '{"pattern":"*","path":"~/APPDAT~1"}')" 2
+rw "$S/APPDAT~1/Local/x" 2; chkw "$(j Glob '{"pattern":"*","path":"~/APPDAT~1"}')" 2
 ww "$S/Documents/DOKUME~1.TXT" 2; rw "$S/Documents/rapport.txt" 0
 rw "$S/Local Settings/Application Data/Vivaldi/x" 2; rw "$S/Application Data/Mozilla/x" 2
 psw 'Get-Content "$env:USERPROFILE\Local Settings\Temp\..\x"' 2
@@ -531,6 +531,38 @@ psw '& "$env:LOCALAPPDATA\Programs\Microsoft VS Code\bin\code.cmd" .' 0
 bw '"/c/Users/x/AppData/Local/Programs/Python/Python312/python.exe" a.py' 0
 psw 'Get-Content C:\Users\x\AppData\Local\Programs\..\Vivaldi\x' 2
 rw "$S/AppData/Local/Programs/Python/x.txt" 2; chkw "$(j Grep '{"pattern":"x","path":"~/AppData/Local/Programs"}')" 2
+
+# 0.8.3 grundlæggende normalisering (kontrolfund 16.12.2026): én normalisering for alle stitjek
+# Windows-stavemåder: punktum/mellemrum sidst, NTFS-strømme, \\?\-præfiks, store/små bogstaver
+mkdir -p "$S/.claude" "$P/.claude"
+ww "$S\\.claude.\\settings.json" 2; ww "$S\\.claude.json." 2; ww "$S/.claude /settings.json" 2
+ww "$P/.claude./settings.local.json" 2; ww "$P/.mcp.json." 2; ww "$P/.git./hooks/pre-commit" 2; ww "$P/.husky./pre-commit" 2
+ww "$P/alekos.code-workspace." 2; ww "$P/.vscode./tasks.json" 2
+ww "$S/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1::\$DATA" 2
+ww "$S/Documents/WindowsPowerShell::\$INDEX_ALLOCATION\\profile.ps1" 2
+ww "//?/$S/.claude/settings.json" 2; rw "$S/.ssh::\$INDEX_ALLOCATION/id_rsa" 2
+ww "$S/.CLAUDE/settings.json" 2; ww "$S/.Claude/Settings.json" 2; ww "$P/.CLAUDE/settings.local.json" 2; ww "$P/.MCP.JSON" 2
+ww "$P/.Git/Hooks/pre-commit" 2; ww "$P/.HUSKY/pre-commit" 2; ww "$P/.VSCode/Tasks.json" 2
+ww "$S/.claude/skills/min-skill/SKILL.md" 0; ww "$P/src/claude-noter.md" 0; ww "$P/src/a.ts" 0
+# Samme på Mac (store/små bogstaver; macOS skelner ikke): strammere end før
+w Write "$S/.CLAUDE/settings.json" 2; w Write "$S/.Claude/Settings.json" 2; w Write "$P/.CLAUDE/settings.local.json" 2
+w Write "$P/.Git/hooks/pre-commit" 2; w Write "$P/.HUSKY/pre-commit" 2; w Edit "$P/.MCP.json" 2
+w Write "$S/.claude/skills/min-skill/SKILL.md" 0; w Write "$P/src/Claude.ts" 0
+UPL="$(python3 -c 'import json,sys;print(json.dumps({"paths":[sys.argv[1]],"ref":"x","tabId":1}))' "$S/.CLAUDE/settings.json")"; chk "$(j mcp__claude-in-chrome__file_upload "$UPL")" 2
+# Profilmapperne og variablen profile i alle stavemåder; Install-Module
+mkdir -p "$S/Documents/WindowsPowerShell"
+ww "$S/Documents/WindowsPowerShell/noget.ps1" 2; ww "$S/OneDrive - Alekos Rejser/Documents/PowerShell/x.txt" 2
+psw 'cd ~\Documents\WindowsPowerShell; echo x >> profile.ps1' 2; psw 'Set-Location C:\Users\x\Documents\WindowsPowerShell; Add-Content profile.ps1 x' 2
+psw 'cd $HOME/Documents/PowerShell && echo x >> Microsoft.PowerShell_profile.ps1' 2
+psw 'Add-Content ${profile} x' 2; psw 'Add-Content $global:profile x' 2; psw 'Add-Content ${global:PROFILE} x' 2
+psw '(gv profile).Value' 2; psw 'Add-Content (Get-Variable -Name Profile -ValueOnly) x' 2
+psw "Add-Content \$ExecutionContext.SessionState.PSVariable.GetValue('profile') x" 2; psw 'Get-Content variable:PROFILE' 2
+psw 'Install-Module PSReadLine -Force' 2; psw 'Install-Module Pester -Scope CurrentUser' 2
+psw '& "C:\Program Files\PowerShell\7\pwsh.exe" -File x.ps1' 0; psw 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -File x.ps1' 0
+# Falske positive: søgetekst er ikke en sti; 8.3 kun under hjemmemappen, ikke i arbejdsmappen
+chkw "$(j Grep '{"pattern":"HEAD~1","path":"src"}')" 0; chkw "$(j Grep '{"pattern":"a~1","path":"src"}')" 0
+chkw "$(j Grep '{"pattern":"Local Settings","path":"src"}')" 0; chkw "$(j Grep '{"pattern":"powershell/modules","path":"src"}')" 0
+rw "$P/RAPPOR~1.DOC" 0; rw "/D/data/RAPPOR~1.DOC" 0; rw "$S/Documents/RAPPOR~1.DOC" 2
 
 rm -rf "$S"
 # 0.7.1: /claude-forbind og /claude-adgang i al Chrome-tekst og JS (også pushState/links); almindelig tekst er fri

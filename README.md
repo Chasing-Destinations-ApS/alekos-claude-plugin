@@ -165,7 +165,14 @@ kræver et ja. Vagten spærrer desuden PowerShell-profiler og -moduler (`*/Power
 `*/WindowsPowerShell/…`, `$PROFILE`), de gamle genveje `Local Settings`/`Application Data`, korte 8.3-navne (`APPDAT~1`)
 i filværktøjernes stier og fjerner punktum/mellemrum sidst i stielementer, som Windows gør. I kommandotekst må
 programmer i `AppData/Local/Programs` køres (fx Python), men aldrig `Programs/..`.
-Mac og Linux er uændret. Test: `node test/platform-test.mjs` (og Windows-afsnittene i vagt- og opstart-testen).
+**Én normalisering af stier (0.8.3):** alle fil- og stitjek i vagten (filværktøjer, Grep/Glob, Chrome-upload og stier i
+kommandotekst på Windows) går gennem samme funktion (`stier()` i `hooks/vagt.mjs`): variabler foldes ud, og på Windows
+fjernes `\\?\`-præfiks, NTFS-strømme (`::$DATA`) og punktum/mellemrum sidst i hvert stielement; `.`/`..` løses op og
+symlinks slås op. Sammenligningen skelner ikke store/små bogstaver på macOS og Windows (filsystemerne gør det heller ikke),
+så fx `~/.CLAUDE/settings.json` nu også er spærret på Mac. Regler, der giver adgang (egne skills, plan-filer, OneDrive),
+bruger stadig de rigtige bogstaver, så det kun gør vagten strammere. Profilmapperne `Documents/WindowsPowerShell` og
+`Documents/PowerShell`, variablen profile i alle stavemåder og `Install-Module` er spærret på Windows.
+Mac og Linux er ellers uændret. Test: `node test/platform-test.mjs` (og Windows-afsnittene i vagt- og opstart-testen).
 
 **Nødveje:** `node plugins/alekos/scripts/login.mjs` (login i Terminal, hvis browserloginet ikke virker) og
 `node opsaetning/sikkerhed.mjs` (sætter reglerne efter et "ja").
