@@ -153,9 +153,13 @@ function koer() {
     const fjernet = Array.isArray(nu?.sandbox?.excludedCommands) && nu.sandbox.excludedCommands.length
       ? ` Kommandoer, der før kørte uden sandkasse (${nu.sandbox.excludedCommands.slice(0, 5).join(", ")}), kører nu i sandkassen.`
       : "";
+    // 0.8.3: platformsrigtig tekst på Windows (Ctrl, ingen sandkasse endnu); Mac-teksten er uændret.
+    const win = process.platform === "win32";
+    const genstart = win ? "Ctrl + Shift + P → Developer: Reload Window" : "⌘ + Shift + P → Developer: Reload Window";
+    const winTekst = " Sandkassen er ikke tilgængelig på Windows endnu; Claude spørger dig før hver kommando.";
     besked((foerste
-      ? "Alekos: sikkerhedsreglerne er sat. Genstart VS Code-vinduet én gang (⌘ + Shift + P → Developer: Reload Window), så sandkassen er slået til."
-      : "Alekos: sikkerhedsreglerne er opdateret. Genstart VS Code-vinduet (⌘ + Shift + P → Developer: Reload Window).") + fjernet);
+      ? `Alekos: sikkerhedsreglerne er sat. Genstart VS Code-vinduet én gang (${genstart})${win ? "." + winTekst : ", så sandkassen er slået til."}`
+      : `Alekos: sikkerhedsreglerne er opdateret. Genstart VS Code-vinduet (${genstart}).${win ? winTekst : ""}`) + fjernet);
   } finally {
     slipLaas();
   }

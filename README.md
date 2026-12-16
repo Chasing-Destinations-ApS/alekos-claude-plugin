@@ -77,6 +77,14 @@ Casper kan fortryde enhver gemt rettelse.
 - **"Alekos: sikkerhedsreglerne kunne ikke sættes":** ring til Casper. Vagten virker stadig.
 - **Claude Code vil ikke starte** ("sandbox required but unavailable"): sandkassen kan ikke starte på din Mac. Ring til Casper.
   På Windows sker det ikke fra 0.8.3: Claude Code starter uden sandkasse, men spørger dig før hver kommando.
+- **Windows: Claude Code vil ikke starte** ("Sandbox required but unavailable … Set sandbox.failIfUnavailable=false"):
+  du har en udgave før 0.8.3. Gør det i denne rækkefølge (ellers sætter den gamle udgave indstillingen tilbage):
+  1. Åbn PowerShell og hent den nye udgave:
+     `claude plugin marketplace update alekos-intern` og derefter `claude plugin update alekos@alekos-intern`
+     (skal ende med udgave 0.8.3 eller nyere).
+  2. Åbn filen: `notepad $env:USERPROFILE\.claude\settings.json`
+  3. Find linjen `"failIfUnavailable": true,` under `"sandbox"`, ret `true` til `false`, og gem.
+  4. Start Claude Code igen. Fra nu af holder pluginet selv linjen på `false`, og Claude spørger dig før hver kommando.
 - **Internet i kommandoer:** første gang en kommando vil på et nyt domæne, spørger Claude Code dig. Kun Supabase er spærret.
 - **En fil fra en mail:** gem vedhæftningen i Overførsler først, eller træk filen direkte ind i chatten. Skal filen op i
   Admin (fx en togbillet), lægger Claude den selv op via Claude in Chrome efter dit ja — du skal bare være logget ind
@@ -133,7 +141,12 @@ og udgaven — aldrig adresser, kommandoer eller samtaletekst. Serveren afgør, 
 så `failIfUnavailable=true` stoppede Claude Code helt. Kun på Windows sætter fletningen nu `failIfUnavailable=false` og
 lægger `Bash`, `PowerShell` og `Monitor` i `permissions.ask`, så hver kommando kræver et ja (ask vinder over allow og gælder
 også i bypass-tilstand). `sandbox.enabled` er stadig true, så sandkassen tages i brug af sig selv, når Windows får den.
-Mac og Linux er uændret. Test: `node test/platform-test.mjs`.
+Ask-reglerne bliver bevidst stående, også når Windows-sandkassen kommer: Claude spørger før hver kommando, indtil Casper
+selv fjerner reglerne (fjern dem da både i `WINDOWS_SPOERG` og i `FJERNEDE_REGLER`, ellers bliver de stående hos alle).
+Vagten (`hooks/vagt.mjs`) dækker også PowerShell-værktøjet med Bash-reglerne, og på Windows læser den stier med `\`,
+`%USERPROFILE%`/`$env:USERPROFILE`/`%APPDATA%`/`%LOCALAPPDATA%` og spærrer AppData-mapperne (Windows' svar på
+~/Library: Roaming, Local/Packages, browserprofilerne og Legitimationsstyringen) samt `cmdkey`/`vaultcmd`/PasswordVault.
+Mac og Linux er uændret. Test: `node test/platform-test.mjs` (og Windows-afsnittene i vagt- og opstart-testen).
 
 **Nødveje:** `node plugins/alekos/scripts/login.mjs` (login i Terminal, hvis browserloginet ikke virker) og
 `node opsaetning/sikkerhed.mjs` (sætter reglerne efter et "ja").

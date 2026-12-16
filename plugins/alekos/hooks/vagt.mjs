@@ -48,6 +48,20 @@ const STIER = [
   [/(^|[\/\s"'=])\.env(rc|\.(?!example\b|sample\b|template\b)[\w.-]+)?($|[\s"'\/;|&)])/i, ".env-fil", "noegle_data"],
 ];
 
+// 0.8.3 (Windows, Santi): Windows-ækvivalenterne til de låste Mac-mapper. Gælder KUN på Windows eller for PowerShell-
+// værktøjet (findes ikke på Mac i dag), så Mac-adfærden er uændret. Tjekkes på en udgave af teksten med "/" i stedet for
+// "\\" og med %USERPROFILE%/$env:USERPROFILE/%APPDATA%/%LOCALAPPDATA% foldet ud (se winUdgave).
+//   ~/Library/Application Support → AppData/Roaming (hele)       ~/Library/Containers, Group Containers → AppData/Local/Packages
+//   ~/Library/Cookies, Safari, WebKit, HTTPStorages → browserprofilerne i AppData/Local (Chrome, Edge, Brave, Firefox)
+//   ~/Library/Keychains → Windows' Legitimationsstyring/DPAPI (AppData/Local/Microsoft/Credentials, Vault; Roaming/…/Protect)
+// Resten af LAAST (~/.ssh, ~/.config, ~/.aws, ~/.docker, ~/.supabase, ~/Hemmeligt, ~/.mozilla) har samme sti på Windows.
+const STIER_WINDOWS = [
+  [/(^|\/)appdata\/(roaming|local\/(google|bravesoftware|mozilla|packages|microsoft\/(edge|credentials|vault)))(\/|$)/i, "app-/browserdata eller nøglering i AppData", "noegle_data"],
+];
+const BASH_WINDOWS = [
+  [/\b(cmdkey|vaultcmd)\b|passwordvault|get-storedcredential|credentialmanager|\bcredread|protecteddata|convertfrom-securestring/i, "Windows' nøglering (Legitimationsstyring)", "noegle_data"],
+];
+
 const BASH = [
   // 0.7.0: open må åbne filer og programmer (PDF, Excel, Preview …), men aldrig køre scripts eller åbne en terminal —
   // det kører uden for sandkassen (kontrolfund 23.10.2026). osascript kan styre alle programmer og forbliver spærret.
@@ -472,6 +486,17 @@ function bloker(grund, noegle) {
   process.exit(2);
 }
 
+/** Windows-udgave af en tekst: hjemmemappens variabler foldet ud og "\\" → "/", så reglerne for "/" også rammer Windows-stier. */
+function winUdgave(s) {
+  const hjem = HOME.replaceAll("\\", "/");
+  return String(s ?? "")
+    .replace(/\$\{?env:(appdata)\}?|%appdata%/gi, `${hjem}/AppData/Roaming`)
+    .replace(/\$\{?env:(localappdata)\}?|%localappdata%/gi, `${hjem}/AppData/Local`)
+    .replace(/\$\{?env:(userprofile|home)\}?|%(userprofile|home)%|\$home\b/gi, hjem)
+    .replaceAll("\\", "/")
+    .replace(/(^|[\s"'=:(])~(?=\/|$)/g, `$1${hjem}`);
+}
+
 function normaliser(s) {
   return String(s ?? "")
     .replaceAll("$HOME", HOME)
@@ -612,7 +637,11 @@ if (["ReadMcpResourceTool", "ReadMcpResourceDirTool", "ListMcpResourcesTool"].in
   process.exit(0);
 }
 
-const erBash = tool === "Bash" || tool === "Monitor";
+// 0.8.3: PowerShell-værktøjet (Windows) følger de samme regler som Bash, plus Windows-reglerne.
+const erBash = tool === "Bash" || tool === "Monitor" || tool === "PowerShell";
+const WIN = process.platform === "win32" || tool === "PowerShell";
+const STIER_AKTIVE = WIN ? [...STIER, ...STIER_WINDOWS] : STIER;
+const BASH_AKTIVE = WIN ? [...BASH, ...BASH_WINDOWS] : BASH;
 if (erBash && typeof inp.command !== "string") bloker("kommando, der ikke er tekst", "ugyldigt_kald");
 
 // Grep/Glob (0.7.0, Caspers krav 23.10.2026): søgning med fuld sti og fra hjemmemappen er tilladt (fx "find filen, jeg
@@ -634,6 +663,7 @@ function globKanRamme(del, navn) {
 }
 if (tool === "Grep" || tool === "Glob") {
   for (const k of ["pattern", "glob"]) if (typeof inp[k] === "string" && SOEGEORD.test(inp[k])) bloker("søgning efter browser-/nøgledata", "soeg_noegledata");
+  if (WIN) for (const k of ["pattern", "glob", "path"]) if (typeof inp[k] === "string" && /appdata/i.test(inp[k])) bloker("søgning efter browser-/nøgledata", "soeg_noegledata");
   let sti = typeof inp.path === "string" && inp.path ? inp.path : ".";
   let moenster = tool === "Glob" && typeof inp.pattern === "string" ? inp.pattern.trim() : "";
   if (/^[\/~]|\$HOME|\$\{HOME\}/.test(moenster)) {
@@ -655,7 +685,7 @@ if (tool === "Grep" || tool === "Glob") {
       // Grep fra hjemmemappen går i alle undermapper, også ~/Library — vælg en mappe.
       if (tool === "Grep") bloker("Grep i hele hjemmemappen (vælg en mappe, fx ~/Downloads eller ~/Documents)", "soeg_hjemmemappe");
       const foerste = (moenster || "*").split("/")[0];
-      const fredet = ["Library", ".ssh", ".config", ".aws", ".docker", ".supabase", ".mozilla", ".claude", "Hemmeligt", ".gnupg"];
+      const fredet = [...(WIN ? ["AppData"] : []), "Library", ".ssh", ".config", ".aws", ".docker", ".supabase", ".mozilla", ".claude", "Hemmeligt", ".gnupg"];
       if (foerste === "**" || fredet.some((n) => globKanRamme(foerste, n))) {
         bloker("søgning, der kan nå ~/Library eller skjulte mapper (søg fx i ~/Downloads eller ~/Documents)", "soeg_library");
       }
@@ -671,12 +701,13 @@ const tekster = [];
 if (erBash) tekster.push(inp.command);
 for (const k of ["file_path", "path", "notebook_path", "pattern", "glob", "url"]) if (typeof inp[k] === "string") tekster.push(inp[k]);
 const dele = tekster.map(normaliser);
+if (WIN) for (const d of [...dele]) { const v = winUdgave(d); if (!dele.includes(v)) dele.push(v); }
 const tekst = dele.join("\n");
 
 if (tool === "WebFetch" && /supabase\.(co|in|com)\b/i.test(tekst)) bloker("direkte kald til Supabase", "direkte kald til Supabase");
 
 // Tekst-tjek (alle værktøjer).
-for (const del of dele) for (const [re, navn] of STIER) if (new RegExp(re.source, re.flags.includes("m") ? re.flags : re.flags + "m").test(del)) bloker(navn, navn);
+for (const del of dele) for (const [re, navn] of STIER_AKTIVE) if (new RegExp(re.source, re.flags.includes("m") ? re.flags : re.flags + "m").test(del)) bloker(navn, navn);
 
 // Filværktøjer: absolutte og opløste stier.
 for (const k of ["file_path", "path", "notebook_path"]) {
@@ -687,7 +718,7 @@ for (const k of ["file_path", "path", "notebook_path"]) {
   // Gælder også Read (Read-tilladelsen for OneDrive må ikke følge en genvej ud).
   if ((SKRIVE_VAERKTOEJER.has(tool) || tool === "Read") && fs0.some(iOneDrive) && !fs0.every(iOneDrive)) bloker("genvej ud af OneDrive", "onedrive_genvej");
   for (const p of fs0) {
-    for (const [re, navn] of STIER) if (re.test(p)) bloker(navn, navn);
+    for (const [re, navn] of STIER_AKTIVE) if (re.test(p) || (WIN && re.test(winUdgave(p)))) bloker(navn, navn);
     if (SKRIVE_VAERKTOEJER.has(tool)) {
       try { if (fs.lstatSync(p).isSymbolicLink()) bloker("skrivning gennem en genvej (symlink)", "symlink_skriv"); } catch { /* findes ikke */ }
       // Undtagelse: plan-tilstandens filer (~/.claude/plans/*.md), kun direkte i mappen og efter opløste symlinks.
@@ -698,7 +729,7 @@ for (const k of ["file_path", "path", "notebook_path"]) {
       const configFil = /^(\.mcp\.json|\.claude\.json)$|\.code-workspace$/i.test(path.basename(p));
       const deler = p.split(path.sep);
       const koerbarKode = deler.includes(".husky") || p.includes(`${path.sep}.git${path.sep}hooks`) ||
-        /\/\.vscode\/(tasks|settings|launch)\.json$/i.test(p);
+        /\/\.vscode\/(tasks|settings|launch)\.json$/i.test(WIN ? winUdgave(p) : p);
       if (koerbarKode) bloker("ændring af git-hooks/VS Code-opsætning (kode der kører uden sandkasse)", "git_hooks_vscode");
       // 0.4.0: egne skills, agents, kommandoer og CLAUDE.md må rettes (som i dag) — men aldrig med hooks (de kører
       // kommandoer uden sandkasse), og aldrig i pluginets egne mapper.
@@ -718,5 +749,5 @@ for (const k of ["file_path", "path", "notebook_path"]) {
   }
 }
 
-if (erBash) for (const [re, navn] of BASH) if (re.test(tekst)) bloker(navn, navn);
+if (erBash) for (const [re, navn] of BASH_AKTIVE) if (re.test(tekst)) bloker(navn, navn);
 process.exit(0);

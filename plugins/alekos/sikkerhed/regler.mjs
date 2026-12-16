@@ -26,6 +26,20 @@ export const LAAST = [
   "~/.aws",
   "~/.docker",
 ];
+// 0.8.3: Windows-ækvivalenterne til de Mac-only mapper i LAAST (~/Library/…). Bruges KUN på Windows (Mac uændret).
+// Application Support → AppData/Roaming (hele, også PowerShell-historikken og Legitimationsstyringens Protect/Credentials);
+// Containers/Group Containers → AppData/Local/Packages; Cookies/Safari/WebKit/HTTPStorages → browserprofilerne;
+// Keychains → AppData/Local/Microsoft/Credentials og Vault. Samme liste som vagtens STIER_WINDOWS.
+export const LAAST_WINDOWS = [
+  "~/AppData/Roaming",
+  "~/AppData/Local/Packages",
+  "~/AppData/Local/Google",
+  "~/AppData/Local/Microsoft/Edge",
+  "~/AppData/Local/BraveSoftware",
+  "~/AppData/Local/Mozilla",
+  "~/AppData/Local/Microsoft/Credentials",
+  "~/AppData/Local/Microsoft/Vault",
+];
 // Enkeltfiler med nøgler/historik.
 export const LAAST_FILER = ["~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.zsh_history", "~/.bash_history", "~/.zhistory"];
 
@@ -165,13 +179,14 @@ const absolut = (p) => `/${p}`; // "//" i en regel = absolut sti
  */
 export function regler({ ekstraMapper = [], platform = process.platform } = {}) {
   const win = erWindows(platform);
+  const laast = win ? [...LAAST, ...LAAST_WINDOWS] : LAAST;
   const mapper = [...new Set(ekstraMapper.filter(Boolean).map((m) => path.resolve(m)))];
   return {
     permissions: {
       allow: [`Edit(${ONEDRIVE}/**)`, `Read(${ONEDRIVE}/**)`, ...TILLADT_UDEN_SPOERGSMAAL],
       additionalDirectories: ARBEJDSMAPPER(),
       deny: [
-        ...LAAST.map((p) => `Read(${p}/**)`),
+        ...laast.map((p) => `Read(${p}/**)`),
         "Read(**/.env)",
         "Read(**/.env.*)",
         "Read(**/.envrc)",
@@ -224,7 +239,7 @@ export function regler({ ekstraMapper = [], platform = process.platform } = {}) 
       // 0.7.0: en kommando, der ikke kan køre i sandkassen, må køre udenfor, når medarbejderen siger ja.
       allowUnsandboxedCommands: true,
       // Pluginmappen og Claude Codes egen mappe: kommandoer må ikke skrive dér (rettes kun via Edit, som vagten tjekker).
-      filesystem: { denyRead: [...LAAST, ...LAAST_FILER], denyWrite: [...mapper, "~/.claude", "~/.claude/plugins/synced", "~/.claude.json", ...ONEDRIVE_FARLIGE, ...SKRIVBARE_FARLIGE], allowWrite: [`${ONEDRIVE}/**/*`, ...SKRIVBARE] },
+      filesystem: { denyRead: [...laast, ...LAAST_FILER], denyWrite: [...mapper, "~/.claude", "~/.claude/plugins/synced", "~/.claude.json", ...ONEDRIVE_FARLIGE, ...SKRIVBARE_FARLIGE], allowWrite: [`${ONEDRIVE}/**/*`, ...SKRIVBARE] },
       // ↑ "/**/*", ikke "/**": sandkassen fjerner et afsluttende "/**", og så rammer stjernen kun selve mappen — ikke
       //   filerne i den (afprøvet med @anthropic-ai/sandbox-runtime 23.10.2026: kun "/**/*" giver skriveadgang indeni).
       // 0.4.0: kommandoer må gerne bruge internettet (Claude Code spørger første gang pr. domæne) — undtagen Supabase.

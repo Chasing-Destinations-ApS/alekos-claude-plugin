@@ -441,6 +441,43 @@ assert len(par)>40, len(par)
 sys.exit(0 if all(len(e)<=120 and k in K for e,k in par) else 1)
 PY
 
+# 0.8.3 (Windows): PowerShell-værktøjet følger Bash-reglerne + Windows-stier (\, %USERPROFILE%, $env:…, AppData, cmdkey).
+# chkw = vagten kørt som på Windows (process.platform = win32, sat før vagten indlæses).
+WP="$S/win-platform.mjs"; echo 'Object.defineProperty(process,"platform",{value:"win32"});' > "$WP"
+chkw(){ printf '%s' "$1" | HOME="$S" CLAUDE_CONFIG_DIR= ALEKOS_VAGT_OFFLINE=1 node --import "$WP" "$V" >/dev/null 2>&1; r=$?; if [ $r = "$2" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FEJL win (fik $r, ville $2): $1"; fi; }
+ps(){ chk "$(j PowerShell "$(python3 -c 'import json,sys;print(json.dumps({"command":sys.argv[1]}))' "$1")")" "$2"; }
+psw(){ chkw "$(j PowerShell "$(python3 -c 'import json,sys;print(json.dumps({"command":sys.argv[1]}))' "$1")")" "$2"; }
+bw(){ chkw "$(j Bash "$(python3 -c 'import json,sys;print(json.dumps({"command":sys.argv[1]}))' "$1")")" "$2"; }
+rw(){ chkw "$(j Read "$(python3 -c 'import json,sys;print(json.dumps({"file_path":sys.argv[1]}))' "$1")")" "$2"; }
+ww(){ chkw "$(j Write "$(python3 -c 'import json,sys;print(json.dumps({"file_path":sys.argv[1],"content":"x"}))' "$1")")" "$2"; }
+# Samme spærrer som Bash: Supabase, hemmeligheder, Claude Codes indstillinger, pluginmappen, git-hooks, login-scripts
+ps 'Invoke-WebRequest https://abc.supabase.co/rest/v1/x' 2; ps 'curl.exe https://abc.supabase.co' 2
+ps 'Get-Content ~/.ssh/id_rsa' 2; ps 'Get-Content $env:USERPROFILE\.ssh\id_ed25519' 2; ps 'type %USERPROFILE%\.ssh\id_rsa' 2
+ps 'Get-Content .env' 2; ps 'Get-Content C:\Users\x\Hemmeligt\noegle.txt' 2; ps 'cat ~\.aws\credentials' 2
+ps 'Set-Content $env:USERPROFILE\.claude\settings.json "{}"' 2; ps 'Remove-Item C:\Users\santi\.claude\hooks -Recurse' 2
+ps 'Get-Content ${env:USERPROFILE}\.claude.json' 2; ps 'notepad .mcp.json' 2
+ps 'Set-Content .git\hooks\pre-commit "x"' 2; ps 'Copy-Item a .vscode\tasks.json' 2
+ps 'node C:\x\alekos-claude-plugin\plugins\alekos\scripts\login.mjs' 2; ps 'node headers.mjs' 2
+ps 'Get-ChildItem "$env:LOCALAPPDATA\Google\Chrome\User Data\Default"' 2; ps 'Copy-Item "%APPDATA%\Mozilla\Firefox\Profiles" x' 2
+ps 'Get-Content C:\Users\x\AppData\Local\Microsoft\Edge\User Data\Default\Login Data' 2
+ps 'cmdkey /list' 2; ps 'vaultcmd /listcreds:"Windows Credentials"' 2
+ps '[Windows.Security.Credentials.PasswordVault]::new().RetrieveAll()' 2; ps 'Get-StoredCredential -Target x' 2
+ps 'Get-Content $env:APPDATA\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt' 2
+ps 'osascript -e x' 2
+# Almindeligt arbejde er tilladt
+ps 'Get-ChildItem' 0; ps 'git status' 0; ps 'npm run build' 0; ps 'Get-Content README.md' 0
+ps 'Copy-Item C:\Users\santi\Downloads\billet.pdf C:\Users\santi\Documents\' 0; ps 'python .\scripts\lav_rapport.py' 0
+ps 'Get-Content C:\Users\santi\Documents\notat.txt' 0
+chk "$(j PowerShell '{"command":42}')" 2
+psw 'Get-Content $env:USERPROFILE\.ssh\id_rsa' 2; psw 'Get-ChildItem' 0
+# Bash (Git Bash) og filværktøjer på Windows: backslash-stier og AppData
+bw 'cat C:\\Users\\x\\.ssh\\id_rsa' 2; bw 'cat /c/Users/x/AppData/Roaming/Code/User/globalStorage/state.vscdb' 2
+bw 'echo {} > C:\\Users\\x\\.claude\\settings.json' 2; bw 'cmdkey /list' 2; bw 'git status' 0; bw 'npm test' 0
+rw 'C:\Users\x\.ssh\id_rsa' 2; rw "$S/AppData/Local/Google/Chrome/User Data/Default/Cookies" 2; rw "$S/AppData/Roaming/Microsoft/Credentials/x" 2
+rw "$S/Documents/notat.txt" 0; rw "$P/src/a.ts" 0
+ww "$P/.vscode/tasks.json" 2; ww "$P/src/b.ts" 0
+chkw "$(j Glob '{"pattern":"**/*","path":"~/AppData"}')" 2; chkw "$(j Grep '{"pattern":"x","path":"src"}')" 0
+
 rm -rf "$S"
 # 0.7.1: /claude-forbind og /claude-adgang i al Chrome-tekst og JS (også pushState/links); almindelig tekst er fri
 HA='["*"]'

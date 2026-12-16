@@ -321,6 +321,23 @@ ok "24 ny ejer: autoUpdate slås til" '[ "$(felt "$K/settings.json" "d[\"extraKn
 O="$O_GL"; ny k24c; printf '%s' '{"alekos-intern":{"source":{"source":"github","repo":"AlekosOrg/alekos-claude-plugin"}}}' > "$K/plugins/known_marketplaces.json"; synket "$K" "$AKT"; mstart "$(CACHE)"
 ok "24 uden for listen: ingen opdatering, ingen besked" '[ ! -e "$S/kald.log" ] && ! klar'
 
+# 25) 0.8.3 Windows: failIfUnavailable false + Bash/PowerShell/Monitor spørger + Windows-tekst; Mac-teksten uændret.
+# Hooken køres som på Windows (process.platform = win32, sat før den indlæses).
+O="$O_GL"; WP="$S/win-platform.mjs"; echo 'Object.defineProperty(process,"platform",{value:"win32"});' > "$WP"
+kw(){ out="$(HOME="$2" CLAUDE_CONFIG_DIR="$1" CLAUDE_PLUGIN_ROOT="$1/plugins/cache/x" node --import "$WP" "$O")"; rc=$?; }
+K="$S/k25"; mkdir -p "$K"; printf '%s' '{"sandbox":{"enabled":true,"failIfUnavailable":true},"permissions":{"allow":["Bash"]}}' > "$K/settings.json"; kw "$K" "$S/h25"
+ok "25 win: exit 0" '[ $rc = 0 ]'
+ok "25 win: failIfUnavailable false, sandkassen stadig til" '[ "$(felt "$K/settings.json" "(d[\"sandbox\"][\"failIfUnavailable\"], d[\"sandbox\"][\"enabled\"])")" = "(False, True)" ]'
+ok "25 win: Bash, PowerShell og Monitor spørger" '[ "$(felt "$K/settings.json" "all(x in d[\"permissions\"][\"ask\"] for x in [\"Bash\",\"PowerShell\",\"Monitor\"])")" = True ]'
+ok "25 win: AppData låst" '[ "$(felt "$K/settings.json" "\"Read(~/AppData/Roaming/**)\" in d[\"permissions\"][\"deny\"]")" = True ]'
+ok "25 win: Ctrl-tekst og ingen-sandkasse-tekst" 'printf "%s" "$out" | grep -q "Ctrl + Shift + P" && printf "%s" "$out" | grep -q "Sandkassen er ikke tilgængelig på Windows endnu; Claude spørger dig før hver kommando." && ! printf "%s" "$out" | grep -q "⌘"'
+kw "$K" "$S/h25"; ok "25 win: anden start uændret (hooken holder den på false)" 'ingen_besked && [ "$(felt "$K/settings.json" "d[\"sandbox\"][\"failIfUnavailable\"]")" = False ]'
+printf '%s' '{"sandbox":{"enabled":true,"failIfUnavailable":true}}' > "$K/settings.json"; kw "$K" "$S/h25"
+ok "25 win: sat tilbage til true udefra → false igen + opdateret-tekst" '[ "$(felt "$K/settings.json" "d[\"sandbox\"][\"failIfUnavailable\"]")" = False ] && printf "%s" "$out" | grep -q "er opdateret. Genstart VS Code-vinduet (Ctrl + Shift + P → Developer: Reload Window). Sandkassen er ikke"'
+K="$S/k25m"; mkdir -p "$K"; koer "$K" "$S/h25m"
+ok "25 mac: teksten uændret" 'printf "%s" "$out" | grep -q "Genstart VS Code-vinduet én gang (⌘ + Shift + P → Developer: Reload Window), så sandkassen er slået til." && ! printf "%s" "$out" | grep -q "Windows"'
+ok "25 mac: failIfUnavailable true, ingen Bash-ask" '[ "$(felt "$K/settings.json" "(d[\"sandbox\"][\"failIfUnavailable\"], \"Bash\" in d[\"permissions\"][\"ask\"])")" = "(True, False)" ]'
+
 rm -rf "$S"
 echo "bestået $pass, fejl $fail"
 [ "$fail" = 0 ]

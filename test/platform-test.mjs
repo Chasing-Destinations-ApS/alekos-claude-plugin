@@ -47,11 +47,18 @@ for (const platform of ["darwin", "linux"]) {
   ok("win32: sandkassen forbliver slået til (bruges når Windows får den)", () => assert.equal(ud.sandbox.enabled, true));
   ok("win32: Bash, PowerShell og Monitor spørger", () => assert.deepEqual(SPOERG.filter((r) => ud.permissions.ask.includes(r)), SPOERG));
   ok("win32: egne ask-regler og gem_forslag spørger stadig", () => assert.ok(ud.permissions.ask.includes("Bash(git push *)") && ud.permissions.ask.includes("mcp__plugin_alekos_alekos__gem_forslag")));
-  ok("win32: deny-reglerne er de samme som på Mac", () => assert.deepEqual(ud.permissions.deny, mac.permissions.deny));
-  ok("win32: sandkassens fil-/netregler er de samme som på Mac", () => assert.deepEqual({ ...ud.sandbox, failIfUnavailable: 0 }, { ...mac.sandbox, failIfUnavailable: 0 }));
-  ok("win32: kun ask og failIfUnavailable adskiller sig fra Mac", () => assert.deepEqual(
-    { ...ud, permissions: { ...ud.permissions, ask: 0 }, sandbox: { ...ud.sandbox, failIfUnavailable: 0 } },
-    { ...mac, permissions: { ...mac.permissions, ask: 0 }, sandbox: { ...mac.sandbox, failIfUnavailable: 0 } }));
+  const winLaas = ["~/AppData/Roaming", "~/AppData/Local/Google", "~/AppData/Local/Microsoft/Credentials"];
+  ok("win32: alle Mac-deny-regler + AppData-låsene", () => {
+    assert.ok(mac.permissions.deny.every((r) => ud.permissions.deny.includes(r)));
+    assert.deepEqual(ud.permissions.deny.filter((r) => !mac.permissions.deny.includes(r)).filter((r) => !r.startsWith("Read(~/AppData/")), []);
+    for (const m of winLaas) assert.ok(ud.permissions.deny.includes(`Read(${m}/**)`) && ud.sandbox.filesystem.denyRead.includes(m), m);
+  });
+  ok("darwin/linux: ingen AppData-regler", () => assert.ok(!JSON.stringify(mac).includes("AppData") && !JSON.stringify(flet(rigtig(), { ...ops, platform: "linux" })).includes("AppData")));
+  ok("win32: kun ask, failIfUnavailable og AppData-låsene adskiller sig fra Mac", () => {
+    const uden = (x) => ({ ...x, permissions: { ...x.permissions, ask: 0, deny: x.permissions.deny.filter((r) => !r.includes("AppData")) },
+      sandbox: { ...x.sandbox, failIfUnavailable: 0, filesystem: { ...x.sandbox.filesystem, denyRead: x.sandbox.filesystem.denyRead.filter((r) => !r.includes("AppData")) } } });
+    assert.deepEqual(uden(ud), uden(mac));
+  });
   ok("win32: idempotent", () => assert.deepEqual(flet(ud, { ...ops, platform: "win32" }), ud));
   ok("win32: regler() siger det samme", () => {
     const r = regler({ platform: "win32" });
