@@ -27,18 +27,16 @@ export const LAAST = [
   "~/.docker",
 ];
 // 0.8.3: Windows-ækvivalenterne til de Mac-only mapper i LAAST (~/Library/…). Bruges KUN på Windows (Mac uændret).
-// Application Support → AppData/Roaming (hele, også PowerShell-historikken og Legitimationsstyringens Protect/Credentials);
-// Containers/Group Containers → AppData/Local/Packages; Cookies/Safari/WebKit/HTTPStorages → browserprofilerne;
-// Keychains → AppData/Local/Microsoft/Credentials og Vault. Samme liste som vagtens STIER_WINDOWS.
+// Application Support → AppData/Roaming og AppData/LocalLow (hele); Containers → AppData/Local/Packages;
+// Cookies/Safari/WebKit/HTTPStorages → browserprofilerne; Keychains → AppData/Local/Microsoft (Credentials, Vault, INetCookies).
+// HELE AppData/Local spærres af vagten (hooks/vagt.mjs, STIER_WINDOWS) med undtagelse af AppData/Local/Temp, hvor
+// Claude Codes midlertidige filer ligger. En permission-regel kan ikke lave den undtagelse (deny vinder altid), så her
+// står de kendte mapper i AppData/Local som ekstra lag; vagten er den fulde lås.
 export const LAAST_WINDOWS = [
   "~/AppData/Roaming",
-  "~/AppData/Local/Packages",
-  "~/AppData/Local/Google",
-  "~/AppData/Local/Microsoft/Edge",
-  "~/AppData/Local/BraveSoftware",
-  "~/AppData/Local/Mozilla",
-  "~/AppData/Local/Microsoft/Credentials",
-  "~/AppData/Local/Microsoft/Vault",
+  "~/AppData/LocalLow",
+  ...["Packages", "Microsoft", "Google", "BraveSoftware", "Vivaldi", "Mozilla", "Opera Software", "Chromium", "1Password",
+    "Bitwarden", "Slack", "Discord", "Comms", "ConnectedDevicesPlatform"].map((m) => `~/AppData/Local/${m}`),
 ];
 // Enkeltfiler med nøgler/historik.
 export const LAAST_FILER = ["~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.zsh_history", "~/.bash_history", "~/.zhistory"];
@@ -67,11 +65,15 @@ export const FJERNEDE_REGLER = [
 // pluginet (Caspers krav 23.10.2026: "han skal arbejde i den mappe vi giver ham"). Navnet varierer pr. Mac
 // (OneDrive-AlekosRejser, OneDrive-SharedLibraries-AlekosRejser) — derfor stjernen. Fortryd ved fejl: OneDrive-versioner/papirkurv.
 export const ONEDRIVE = "~/Library/CloudStorage/OneDrive-*";
+// 0.8.3: på Windows hedder mappen ~/OneDrive eller ~/OneDrive - <organisation>. Samme regler som Mac-stien, kun på Windows.
+export const ONEDRIVE_WINDOWS = "~/OneDrive*";
 // Kontrolfund 23.10.2026: sandkassens indbyggede forbud mod opsætningsfiler gælder kun i arbejdsmappen. I OneDrive
 // kunne en kommando ellers lægge fx .claude/settings.json (hooks, sandkasse slået fra) i Fællesdrevet, som synkes til alle
 // og køres, når en kollega starter Claude dér. Forbud vinder over allowWrite (afprøvet med sandbox-runtime).
-export const ONEDRIVE_FARLIGE = [".claude/**", ".claude.json", ".mcp.json", ".git/hooks/**", ".git/config", ".vscode/**",
-  ".husky/**", "*.code-workspace", ".idea/**", ".envrc", ".git"].map((f) => `${ONEDRIVE}/**/${f}`);
+const FARLIGE_NAVNE = [".claude/**", ".claude.json", ".mcp.json", ".git/hooks/**", ".git/config", ".vscode/**",
+  ".husky/**", "*.code-workspace", ".idea/**", ".envrc", ".git"];
+export const ONEDRIVE_FARLIGE = FARLIGE_NAVNE.map((f) => `${ONEDRIVE}/**/${f}`);
+export const ONEDRIVE_WINDOWS_FARLIGE = FARLIGE_NAVNE.map((f) => `${ONEDRIVE_WINDOWS}/**/${f}`);
 // 0.7.1: selve .git-mappen er spærret (kontrolfund 23.10.2026, afprøvet med sandbox-runtime): ellers kan
 // "mv .git gx; skriv gx/hooks/…; mv gx .git" lægge en git-hook ind, der senere kører uden sandkasse og uden spørgsmål.
 // 0.7.0 (Caspers krav 23.10.2026): kommandoer må også skrive på Skrivebordet, i Overførsler og i Dokumenter.
@@ -183,7 +185,7 @@ export function regler({ ekstraMapper = [], platform = process.platform } = {}) 
   const mapper = [...new Set(ekstraMapper.filter(Boolean).map((m) => path.resolve(m)))];
   return {
     permissions: {
-      allow: [`Edit(${ONEDRIVE}/**)`, `Read(${ONEDRIVE}/**)`, ...TILLADT_UDEN_SPOERGSMAAL],
+      allow: [`Edit(${ONEDRIVE}/**)`, `Read(${ONEDRIVE}/**)`, ...(win ? [`Edit(${ONEDRIVE_WINDOWS}/**)`, `Read(${ONEDRIVE_WINDOWS}/**)`] : []), ...TILLADT_UDEN_SPOERGSMAAL],
       additionalDirectories: ARBEJDSMAPPER(),
       deny: [
         ...laast.map((p) => `Read(${p}/**)`),
@@ -239,7 +241,7 @@ export function regler({ ekstraMapper = [], platform = process.platform } = {}) 
       // 0.7.0: en kommando, der ikke kan køre i sandkassen, må køre udenfor, når medarbejderen siger ja.
       allowUnsandboxedCommands: true,
       // Pluginmappen og Claude Codes egen mappe: kommandoer må ikke skrive dér (rettes kun via Edit, som vagten tjekker).
-      filesystem: { denyRead: [...laast, ...LAAST_FILER], denyWrite: [...mapper, "~/.claude", "~/.claude/plugins/synced", "~/.claude.json", ...ONEDRIVE_FARLIGE, ...SKRIVBARE_FARLIGE], allowWrite: [`${ONEDRIVE}/**/*`, ...SKRIVBARE] },
+      filesystem: { denyRead: [...laast, ...LAAST_FILER], denyWrite: [...mapper, "~/.claude", "~/.claude/plugins/synced", "~/.claude.json", ...ONEDRIVE_FARLIGE, ...(win ? ONEDRIVE_WINDOWS_FARLIGE : []), ...SKRIVBARE_FARLIGE], allowWrite: [`${ONEDRIVE}/**/*`, ...(win ? [`${ONEDRIVE_WINDOWS}/**/*`] : []), ...SKRIVBARE] },
       // ↑ "/**/*", ikke "/**": sandkassen fjerner et afsluttende "/**", og så rammer stjernen kun selve mappen — ikke
       //   filerne i den (afprøvet med @anthropic-ai/sandbox-runtime 23.10.2026: kun "/**/*" giver skriveadgang indeni).
       // 0.4.0: kommandoer må gerne bruge internettet (Claude Code spørger første gang pr. domæne) — undtagen Supabase.

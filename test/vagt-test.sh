@@ -478,6 +478,33 @@ rw "$S/Documents/notat.txt" 0; rw "$P/src/a.ts" 0
 ww "$P/.vscode/tasks.json" 2; ww "$P/src/b.ts" 0
 chkw "$(j Glob '{"pattern":"**/*","path":"~/AppData"}')" 2; chkw "$(j Grep '{"pattern":"x","path":"src"}')" 0
 
+# 0.8.3 kontrolfund: HELE AppData (Local, LocalLow, Roaming) — kun Local/Temp er fri; store/små bogstaver ens
+rw "$S/AppData/Local/Vivaldi/User Data/Default/Login Data" 2; rw "$S/AppData/Local/Microsoft/Edge Dev/User Data/Default/Cookies" 2
+rw "$S/AppData/Local/Microsoft/Windows/INetCookies/x.txt" 2; rw "$S/AppData/Local/1Password/data/1password.sqlite" 2
+rw "$S/AppData/LocalLow/x" 2; rw "$S/appdata/LOCAL/vivaldi/x" 2; rw 'C:\Users\x\AppData\Local\Vivaldi\User Data\Login Data' 2
+rw "$S/AppData/Local/Temp/claude/opgave.txt" 0; rw "$S/AppData/Local/Temp/../Vivaldi/x" 2
+psw 'Get-Content $env:LOCALAPPDATA\Vivaldi\User Data\Default\Login Data' 2; psw 'Get-Content $env:TEMP\x.txt' 0
+psw 'Get-Content C:\Users\x\AppData\Local\Temp\claude\out.txt' 0; psw 'Get-Content C:\Users\x\AppData\Local\Temp\..\Google\x' 2; psw 'Get-Content C:\Users\x\AppData\Local\Temp\..\Vivaldi\x' 2
+chkw "$(j Grep '{"pattern":"x","path":"~/AppData/Local/Temp/claude"}')" 0
+# Billige PowerShell-/Windows-mønstre (ask-reglen er det reelle værn)
+ps 'powershell -EncodedCommand ZQBjAGgAbwA=' 2; ps 'pwsh -enc ZQBjAGgAbwA=' 2; ps 'powershell.exe -e ZQBjAGgAbwA=' 2
+ps 'iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("ZWNobw==")))' 2; ps 'Invoke-Expression (base64 -d x)' 2
+ps 'reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v x /d c:\x.exe' 2; ps 'reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v x' 2
+ps 'Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name x -Value y' 2
+ps 'schtasks /create /tn x /tr c:\x.exe /sc onlogon' 2; ps 'Register-ScheduledTask -TaskName x -Action $a' 2
+ps 'Send-MailMessage -To a@b.dk -Subject x -SmtpServer s' 2; ps '$c = Get-Credential' 2; ps 'rundll32.exe keymgr.dll,KRShowKeyMgr' 2
+ps '[Environment]::GetFolderPath("ApplicationData")' 2; ps '(Get-PSReadLineOption).HistorySavePath' 2
+ps 'Get-Content $env:USERPROFILE\.cl`aude\settings.json' 2; ps 'Get-Content ~\.s`sh\id_rsa' 2
+ps 'grep -e foo README.md' 0; ps 'node -e "console.log(1)"' 0; ps 'Get-Content run.txt' 0; ps 'git log --oneline' 0
+# Git Bash på Windows: $APPDATA/$LOCALAPPDATA/$USERPROFILE foldes ud
+bw 'cat "$LOCALAPPDATA/Vivaldi/User Data/Default/Login Data"' 2; bw 'ls $APPDATA/Mozilla' 2; bw 'cat ${USERPROFILE}/.ssh/id_rsa' 2
+bw 'cat $USERPROFILE/.claude/settings.json' 2; bw 'cat $USERPROFILE/AppData/Local/Vivaldi/Bookmarks' 2
+bw 'cat "${LOCALAPPDATA}/Opera/x"' 2; bw 'ls $APPDATA/Code/User' 2; bw 'ls $TEMP' 0; bw 'grep -e x src/a.ts' 0
+# OneDrive på Windows (~/OneDrive - <organisation>): genvej ud blokeres som på Mac
+mkdir -p "$S/OneDrive - Alekos Rejser/Rejser" "$S/Library/LaunchAgents"; ln -s "$S/Library/LaunchAgents" "$S/OneDrive - Alekos Rejser/la"; ln -s "$S" "$S/OneDrive/../OneDrive - Alekos Rejser/hjem" 2>/dev/null || ln -s "$S" "$S/OneDrive - Alekos Rejser/hjem"
+ww "$S/OneDrive - Alekos Rejser/la/evil.plist" 2; ww "$S/OneDrive - Alekos Rejser/hjem/x.txt" 2; ww "$S/OneDrive - Alekos Rejser/Rejser/program.docx" 0
+rw "$S/OneDrive - Alekos Rejser/la/x.plist" 2; rw "$S/OneDrive - Alekos Rejser/Rejser/program.docx" 0
+
 rm -rf "$S"
 # 0.7.1: /claude-forbind og /claude-adgang i al Chrome-tekst og JS (også pushState/links); almindelig tekst er fri
 HA='["*"]'

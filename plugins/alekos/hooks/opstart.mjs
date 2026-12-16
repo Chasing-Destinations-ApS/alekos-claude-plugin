@@ -342,8 +342,31 @@ function forNylig(maerke, ventMs) {
   return false;
 }
 
+/**
+ * 0.8.3 (Windows): baggrundsopdateringen springes over på Windows. Den finder Claude Code via /bin/ps og starter
+ * opdateringen via /bin/sh — ingen af delene findes på Windows, så den døde stille. At finde forælderprocessens program
+ * på Windows kræver WMI/PowerShell (langsomt, og kan ikke afprøves her), så valget er: ingen automatik, men en besked
+ * højst én gang om ugen om at hente den nyeste udgave med Claude Codes egne /plugin-kommandoer.
+ */
+function windowsOpdateringsBesked() {
+  if (process.platform !== "win32" || process.env.ALEKOS_OPDATERER) return;
+  const konfig = konfigMappe();
+  if (erCaspersOpsaetning(konfig) || koererSomSynket(konfig)) return; // org-synk henter selv nye udgaver
+  const km = laes(path.join(konfig, "plugins", "known_marketplaces.json"))?.[MARKEDSPLADS];
+  if (km?.source?.source !== "github" || !erAlekosRepo(km.source.repo)) return;
+  const maerke = path.join(konfig, ".alekos-opdater-besked");
+  if (forNylig(maerke, 7 * 86_400_000)) return;
+  try {
+    fs.rmSync(maerke, { force: true });
+    fs.writeFileSync(maerke, new Date().toISOString() + "\n", { flag: "wx", mode: 0o600 });
+  } catch { return; } // kan mærket ikke skrives, siges intet (hellere tavs end hver start)
+  besked(`Alekos: hent den nyeste udgave af pluginet (én gang om ugen): skriv /plugin marketplace update ${MARKEDSPLADS} i chatten, ` +
+    `og genstart derefter VS Code-vinduet (Ctrl + Shift + P → Developer: Reload Window).`);
+}
+
 function opdaterIBaggrunden() {
   if (process.env.ALEKOS_OPDATERER) return; // aldrig i den proces, vi selv starter
+  if (process.platform === "win32") return; // se windowsOpdateringsBesked
   const konfig = konfigMappe();
   if (erCaspersOpsaetning(konfig)) return;
   if (koererSomSynket(konfig)) return; // 0.8.0: org-synk henter selv nye udgaver
@@ -373,6 +396,9 @@ try {
 }
 try {
   synkBeskeder();
+} catch { /* kun en besked */ }
+try {
+  windowsOpdateringsBesked();
 } catch { /* kun en besked */ }
 // Svaret skrives før opdateringstjekket, så en langsom ps aldrig koster beskeden (kontrollantfund 23.10.2026).
 try {

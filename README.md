@@ -78,13 +78,21 @@ Casper kan fortryde enhver gemt rettelse.
 - **Claude Code vil ikke starte** ("sandbox required but unavailable"): sandkassen kan ikke starte på din Mac. Ring til Casper.
   På Windows sker det ikke fra 0.8.3: Claude Code starter uden sandkasse, men spørger dig før hver kommando.
 - **Windows: Claude Code vil ikke starte** ("Sandbox required but unavailable … Set sandbox.failIfUnavailable=false"):
-  du har en udgave før 0.8.3. Gør det i denne rækkefølge (ellers sætter den gamle udgave indstillingen tilbage):
-  1. Åbn PowerShell og hent den nye udgave:
-     `claude plugin marketplace update alekos-intern` og derefter `claude plugin update alekos@alekos-intern`
-     (skal ende med udgave 0.8.3 eller nyere).
-  2. Åbn filen: `notepad $env:USERPROFILE\.claude\settings.json`
-  3. Find linjen `"failIfUnavailable": true,` under `"sandbox"`, ret `true` til `false`, og gem.
-  4. Start Claude Code igen. Fra nu af holder pluginet selv linjen på `false`, og Claude spørger dig før hver kommando.
+  du har en ældre udgave af Alekos-pluginet. Sådan kommer du videre (du skal ikke bruge Terminal):
+  1. Tryk Windows-tasten + R, skriv `notepad %USERPROFILE%\.claude\settings.json` og tryk Enter.
+  2. Find linjen `"failIfUnavailable": true,` (den står under `"sandbox"`). Ret `true` til `false`. Gem (Ctrl + S).
+  3. Start Claude Code i VS Code igen.
+  4. Skriv i chatten: `/plugin marketplace update alekos-intern` og tryk Enter. Skriv derefter `/plugin list` og
+     tjek, at der står alekos 0.8.3 eller nyere. Står der en ældre udgave: skriv `/plugin manage`, vælg alekos og
+     "Update now" (i VS Code kan det også hedde `/plugins`).
+  5. Den gamle udgave har nu sat linjen tilbage til `true`. Gentag trin 1 og 2 én gang til.
+  6. Genstart VS Code-vinduet (Ctrl + Shift + P → Developer: Reload Window). Fra nu af holder pluginet selv linjen på
+     `false`, og Claude spørger dig før hver kommando.
+  Har du Claude Code i Terminal/PowerShell (kommandoen `claude`), kan trin 3-4 klares sådan i stedet:
+  `claude plugin marketplace update alekos-intern` og `claude plugin update alekos@alekos-intern`.
+  Viser `/plugin list` pluginet som `alekos@synced` (det kommer via Alekos' Claude-organisation), kan du ikke selv
+  opdatere det: det sker af sig selv, når Casper har udgivet den nye udgave. Gør trin 1-2 efter hver genstart, og ring
+  til Casper, hvis det ikke er løst samme dag.
 - **Internet i kommandoer:** første gang en kommando vil på et nyt domæne, spørger Claude Code dig. Kun Supabase er spærret.
 - **En fil fra en mail:** gem vedhæftningen i Overførsler først, eller træk filen direkte ind i chatten. Skal filen op i
   Admin (fx en togbillet), lægger Claude den selv op via Claude in Chrome efter dit ja — du skal bare være logget ind
@@ -146,6 +154,13 @@ selv fjerner reglerne (fjern dem da både i `WINDOWS_SPOERG` og i `FJERNEDE_REGL
 Vagten (`hooks/vagt.mjs`) dækker også PowerShell-værktøjet med Bash-reglerne, og på Windows læser den stier med `\`,
 `%USERPROFILE%`/`$env:USERPROFILE`/`%APPDATA%`/`%LOCALAPPDATA%` og spærrer AppData-mapperne (Windows' svar på
 ~/Library: Roaming, Local/Packages, browserprofilerne og Legitimationsstyringen) samt `cmdkey`/`vaultcmd`/PasswordVault.
+Hele AppData er spærret for vagten (Roaming, Local, LocalLow) undtagen `AppData/Local/Temp` (Claude Codes midlertidige
+filer); permission-reglerne kan ikke lave den undtagelse (deny vinder), så `LAAST_WINDOWS` har Roaming, LocalLow og de
+kendte mapper i Local, og vagten er den fulde lås. OneDrive på Windows (`~/OneDrive*`) har samme regler som Mac-stien.
+Selvopdateringen springes over på Windows (den bruger `/bin/ps` og `/bin/sh`); i stedet minder pluginet højst én gang om
+ugen om `/plugin marketplace update alekos-intern`. **Vagten er mønsterbaseret**: den kan narres (fx med jokertegn i stier,
+8.3-korte navne som `APPDAT~1` eller variabler, der samles under kørslen). Det reelle værn på Windows er, at hver kommando
+kræver et ja.
 Mac og Linux er uændret. Test: `node test/platform-test.mjs` (og Windows-afsnittene i vagt- og opstart-testen).
 
 **Nødveje:** `node plugins/alekos/scripts/login.mjs` (login i Terminal, hvis browserloginet ikke virker) og

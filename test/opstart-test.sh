@@ -338,6 +338,22 @@ K="$S/k25m"; mkdir -p "$K"; koer "$K" "$S/h25m"
 ok "25 mac: teksten uændret" 'printf "%s" "$out" | grep -q "Genstart VS Code-vinduet én gang (⌘ + Shift + P → Developer: Reload Window), så sandkassen er slået til." && ! printf "%s" "$out" | grep -q "Windows"'
 ok "25 mac: failIfUnavailable true, ingen Bash-ask" '[ "$(felt "$K/settings.json" "(d[\"sandbox\"][\"failIfUnavailable\"], \"Bash\" in d[\"permissions\"][\"ask\"])")" = "(True, False)" ]'
 
+# 26) 0.8.3 Windows: ingen baggrundsopdatering (/bin/ps og /bin/sh findes ikke); i stedet en besked højst én gang om ugen.
+K="$S/k26"; mkdir -p "$K/plugins"; cp "$S/k15/plugin" "$K/plugin"
+printf '%s' '{"alekos-intern":{"source":{"source":"github","repo":"Chasing-Destinations-ApS/alekos-claude-plugin","path":"/x"}}}' > "$K/plugins/known_marketplaces.json"
+wstart(){ rm -f "$S/kald.log"; out="$(HOME="$S/h26" CLAUDE_CONFIG_DIR="$K" CLAUDE_PLUGIN_ROOT="$K/plugins/cache/x" "$S/bin/claude" -e 'process.stdout.write(require("child_process").spawnSync(process.env.NODE_BIN,["--import",process.argv[2],process.argv[1]],{encoding:"utf8"}).stdout)' "$O" "$1")"; sleep 1.5; }
+wstart "$WP"
+ok "26 win: ingen baggrundsopdatering startet" '[ ! -e "$S/kald.log" ]'
+ok "26 win: besked om /plugin marketplace update" 'printf "%s" "$out" | grep -q "/plugin marketplace update alekos-intern"'
+wstart "$WP"; ok "26 win: ikke igen samme uge" '! printf "%s" "$out" | grep -q "/plugin marketplace update" && [ ! -e "$S/kald.log" ]'
+touch -t 202001010000 "$K/.alekos-opdater-besked"; wstart "$WP"; ok "26 win: igen efter en uge" 'printf "%s" "$out" | grep -q "/plugin marketplace update alekos-intern"'
+printf '%s' '{"alekos-intern":{"source":{"source":"github","repo":"angriber/falsk","path":"/x"}}}' > "$K/plugins/known_marketplaces.json"; rm -f "$K/.alekos-opdater-besked"; wstart "$WP"
+ok "26 win: ingen besked for en fremmed markedsplads" '! printf "%s" "$out" | grep -q "/plugin marketplace update"'
+NP="$S/ingen-platform.mjs"; : > "$NP"
+printf '%s' '{"alekos-intern":{"source":{"source":"github","repo":"Chasing-Destinations-ApS/alekos-claude-plugin","path":"/x"}}}' > "$K/plugins/known_marketplaces.json"; rm -f "$K/.alekos-opdateret" "$K/.alekos-opdater-besked"; wstart "$NP"
+for i in $(seq 1 15); do [ -s "$S/kald.log" ] && break; sleep 0.2; done
+ok "26 mac: baggrundsopdateringen kører som før, ingen ugebesked" 'grep -q "^marketplace update alekos-intern$" "$S/kald.log" && ! printf "%s" "$out" | grep -q "/plugin marketplace update" && [ ! -e "$K/.alekos-opdater-besked" ]'
+
 rm -rf "$S"
 echo "bestået $pass, fejl $fail"
 [ "$fail" = 0 ]

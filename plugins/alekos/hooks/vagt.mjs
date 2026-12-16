@@ -50,16 +50,24 @@ const STIER = [
 
 // 0.8.3 (Windows, Santi): Windows-ækvivalenterne til de låste Mac-mapper. Gælder KUN på Windows eller for PowerShell-
 // værktøjet (findes ikke på Mac i dag), så Mac-adfærden er uændret. Tjekkes på en udgave af teksten med "/" i stedet for
-// "\\" og med %USERPROFILE%/$env:USERPROFILE/%APPDATA%/%LOCALAPPDATA% foldet ud (se winUdgave).
-//   ~/Library/Application Support → AppData/Roaming (hele)       ~/Library/Containers, Group Containers → AppData/Local/Packages
-//   ~/Library/Cookies, Safari, WebKit, HTTPStorages → browserprofilerne i AppData/Local (Chrome, Edge, Brave, Firefox)
-//   ~/Library/Keychains → Windows' Legitimationsstyring/DPAPI (AppData/Local/Microsoft/Credentials, Vault; Roaming/…/Protect)
+// "\\" og med %USERPROFILE%/$env:USERPROFILE/%APPDATA%/%LOCALAPPDATA% foldet ud (se winUdgave). Store/små bogstaver ens.
+// Kontrolfund 16.12.2026: HELE AppData låses (Roaming, Local og LocalLow), som Mac låser hele Application Support —
+// en liste over kendte browsere/nøgleringe missede fx Vivaldi, Edge Dev, INetCookies og 1Password.
+// Eneste undtagelse: AppData/Local/Temp (systemets midlertidige mappe, os.tmpdir() på Windows — Claude Codes egne
+// midlertidige filer, fx baggrundskommandoers output, kan ligge dér). "Temp/.." spærres, så undtagelsen ikke er en vej ud.
 // Resten af LAAST (~/.ssh, ~/.config, ~/.aws, ~/.docker, ~/.supabase, ~/Hemmeligt, ~/.mozilla) har samme sti på Windows.
 const STIER_WINDOWS = [
-  [/(^|\/)appdata\/(roaming|local\/(google|bravesoftware|mozilla|packages|microsoft\/(edge|credentials|vault)))(\/|$)/i, "app-/browserdata eller nøglering i AppData", "noegle_data"],
+  [/(^|\/)appdata\/(roaming|locallow|local(?!\/temp(\/|$)))(\/|$)/i, "app-/browserdata eller nøglering i AppData", "noegle_data"],
+  [/(^|\/)appdata\/local\/temp\/(.*\/)?\.\.(\/|$)/i, "vej ud af AppData/Local/Temp", "noegle_data"],
 ];
+// Mønstre er billige stikprøver — det reelle værn på Windows er, at hver kommando kræver et ja (ask-reglen i regler.mjs).
 const BASH_WINDOWS = [
-  [/\b(cmdkey|vaultcmd)\b|passwordvault|get-storedcredential|credentialmanager|\bcredread|protecteddata|convertfrom-securestring/i, "Windows' nøglering (Legitimationsstyring)", "noegle_data"],
+  [/\b(cmdkey|vaultcmd)\b|passwordvault|get-storedcredential|credentialmanager|\bcredread|protecteddata|convertfrom-securestring|\bget-credential\b|rundll32(\.exe)?[^\n]*keymgr/i, "Windows' nøglering (Legitimationsstyring)", "noegle_data"],
+  [/-encodedcommand\b|\b(powershell|pwsh)(\.exe)?\b[^\n|;&]*\s-(e|ec|en|enc|enco\w*)\s/i, "kodet PowerShell-kommando (-EncodedCommand)", "kode_uden_sandkasse"],
+  [/\b(iex|invoke-expression)\b[\s\S]*(frombase64string|base64)|(frombase64string|base64)[\s\S]*\b(iex|invoke-expression)\b/i, "kørsel af kodet tekst (iex + base64)", "kode_uden_sandkasse"],
+  [/currentversion\/+run(once)?\b|\bschtasks(\.exe)?\b[^\n]*\/create\b|\b(register|new)-scheduledtask\b/i, "autostart eller planlagt opgave (kører senere uden spørgsmål)", "kode_uden_sandkasse"],
+  [/\bsend-mailmessage\b/i, "afsendelse af mail fra en kommando", "kode_uden_sandkasse"],
+  [/environment\]::getfolderpath|historysavepath|psreadline/i, "Windows-mapper/kommandohistorik slået op via PowerShell", "noegle_data"],
 ];
 
 const BASH = [
@@ -490,9 +498,10 @@ function bloker(grund, noegle) {
 function winUdgave(s) {
   const hjem = HOME.replaceAll("\\", "/");
   return String(s ?? "")
-    .replace(/\$\{?env:(appdata)\}?|%appdata%/gi, `${hjem}/AppData/Roaming`)
-    .replace(/\$\{?env:(localappdata)\}?|%localappdata%/gi, `${hjem}/AppData/Local`)
-    .replace(/\$\{?env:(userprofile|home)\}?|%(userprofile|home)%|\$home\b/gi, hjem)
+    .replaceAll("`", "") // PowerShells escape-tegn (.cl`aude = .claude)
+    .replace(/\$\{?(env:)?(localappdata)\}?|%localappdata%/gi, `${hjem}/AppData/Local`)
+    .replace(/\$\{?(env:)?(appdata)\}?|%appdata%/gi, `${hjem}/AppData/Roaming`)
+    .replace(/\$\{?(env:)?(userprofile|home)\}?|%(userprofile|home)%/gi, hjem)
     .replaceAll("\\", "/")
     .replace(/(^|[\s"'=:(])~(?=\/|$)/g, `$1${hjem}`);
 }
@@ -530,8 +539,14 @@ function under(p, rod) {
 /** Ligger stien i (eller er) en OneDrive/SharePoint-mappe: ~/Library/CloudStorage/OneDrive-<navn>[/…]? Små/store bogstaver ens. */
 const HJEM_STAVEMAADER = [HOME];
 try { HJEM_STAVEMAADER.push(fs.realpathSync(HOME)); } catch { /* findes ikke */ }
+// 0.8.3: på Windows hedder OneDrive-mappen ~/OneDrive eller ~/OneDrive - <organisation> (samme regler som Mac-stien).
+const WIN_PLATFORM = process.platform === "win32";
 function iOneDrive(p) {
   const l = path.resolve(p).toLowerCase();
+  if (WIN_PLATFORM && HJEM_STAVEMAADER.some((h) => {
+    const hj = path.resolve(h).toLowerCase() + path.sep;
+    return l.startsWith(hj) && /^onedrive( - [^\\/]+)?([\\/]|$)/.test(l.slice(hj.length));
+  })) return true;
   return HJEM_STAVEMAADER.some((h) => {
     const cs = path.join(h, "Library", "CloudStorage").toLowerCase() + path.sep;
     return l.startsWith(cs) && /^onedrive-[^/]+/.test(l.slice(cs.length));
@@ -663,7 +678,7 @@ function globKanRamme(del, navn) {
 }
 if (tool === "Grep" || tool === "Glob") {
   for (const k of ["pattern", "glob"]) if (typeof inp[k] === "string" && SOEGEORD.test(inp[k])) bloker("søgning efter browser-/nøgledata", "soeg_noegledata");
-  if (WIN) for (const k of ["pattern", "glob", "path"]) if (typeof inp[k] === "string" && /appdata/i.test(inp[k])) bloker("søgning efter browser-/nøgledata", "soeg_noegledata");
+  if (WIN) for (const k of ["pattern", "glob", "path"]) if (typeof inp[k] === "string" && /appdata/i.test(inp[k]) && !/appdata[\\/]local[\\/]temp([\\/]|$)/i.test(inp[k])) bloker("søgning efter browser-/nøgledata", "soeg_noegledata");
   let sti = typeof inp.path === "string" && inp.path ? inp.path : ".";
   let moenster = tool === "Glob" && typeof inp.pattern === "string" ? inp.pattern.trim() : "";
   if (/^[\/~]|\$HOME|\$\{HOME\}/.test(moenster)) {
