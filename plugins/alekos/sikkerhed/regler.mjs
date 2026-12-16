@@ -92,6 +92,14 @@ export const SPOERG_ALTID = [GEM_VAERKTOEJ, DEL_OPSKRIFT_VAERKTOEJ, RET_FAGVIDEN
 // gem_upload kører uden spørgsmål, men serveren lader den kun afslutte et upload, der allerede er godkendt via gem_forslag), og
 // vagten (hooks/vagt.mjs) kører før hvert Chrome-kald uanset allow — Admin/Supabase/Lovable/logins er stadig spærret.
 export const ALEKOS_MCP_REGEL = "mcp__plugin_alekos_alekos__*";
+// 0.8.3 (Caspers beslutning 16.12.2026, Santi på Windows): Claude Codes sandkasse findes ikke på almindelig Windows
+// (kun i WSL2), og failIfUnavailable=true stoppede derfor Claude Code helt ("Sandbox required but unavailable").
+// KUN på Windows: failIfUnavailable=false (Claude Code starter uden sandkasse), og til gengæld spørger hver
+// kommando (Bash, PowerShell, Monitor) via ask-regler — ask vinder over allow og gælder i alle tilstande, også
+// bypassPermissions (code.claude.com/docs/en/permissions + permission-modes). sandbox.enabled forbliver true, så
+// sandkassen bruges af sig selv, den dag Windows får den. Mac/Linux er uændret (failIfUnavailable=true, ingen ny ask).
+export const WINDOWS_SPOERG = ["Bash", "PowerShell", "Monitor"];
+export const erWindows = (platform = process.platform) => platform === "win32";
 export const TILLADT_UDEN_SPOERGSMAAL = [ALEKOS_MCP_REGEL, CHROME_REGEL];
 
 // Markedspladsen på GitHub (offentligt repo, Caspers valg 21.10.2026). Opstartsreglen slår automatisk opdatering til,
@@ -151,8 +159,12 @@ export function erCaspersOpsaetning(konfig) {
 
 const absolut = (p) => `/${p}`; // "//" i en regel = absolut sti
 
-/** Reglerne. ekstraMapper = mapper, kommandoer/Claude ikke må skrive i (fx pluginets kildemappe). */
-export function regler({ ekstraMapper = [] } = {}) {
+/**
+ * Reglerne. ekstraMapper = mapper, kommandoer/Claude ikke må skrive i (fx pluginets kildemappe).
+ * platform = process.platform (parameter, så Windows-reglerne kan testes på en Mac).
+ */
+export function regler({ ekstraMapper = [], platform = process.platform } = {}) {
+  const win = erWindows(platform);
   const mapper = [...new Set(ekstraMapper.filter(Boolean).map((m) => path.resolve(m)))];
   return {
     permissions: {
@@ -204,11 +216,11 @@ export function regler({ ekstraMapper = [] } = {}) {
         "WebFetch(domain:*.supabase.co)",
         ...FARLIGE_MCP,
       ],
-      ask: SPOERG_ALTID,
+      ask: win ? [...SPOERG_ALTID, ...WINDOWS_SPOERG] : SPOERG_ALTID,
     },
     sandbox: {
       enabled: true,
-      failIfUnavailable: true,
+      failIfUnavailable: !win, // Windows: start uden sandkasse, men hver kommando spørger (WINDOWS_SPOERG)
       // 0.7.0: en kommando, der ikke kan køre i sandkassen, må køre udenfor, når medarbejderen siger ja.
       allowUnsandboxedCommands: true,
       // Pluginmappen og Claude Codes egen mappe: kommandoer må ikke skrive dér (rettes kun via Edit, som vagten tjekker).
@@ -228,8 +240,8 @@ const erObjekt = (x) => x !== null && typeof x === "object" && !Array.isArray(x)
  * Fletter reglerne ind i en eksisterende settings.json (objekt). Ændrer ikke input. Idempotent: flet(flet(x)) = flet(x).
  * konfig = Claude Codes opsætningsmappe (en isoleret testmappe spærres også eksplicit).
  */
-export function flet(nu, { konfig, ekstraMapper = [], fjernUndtagelser = true } = {}) {
-  const R = regler({ ekstraMapper });
+export function flet(nu, { konfig, ekstraMapper = [], fjernUndtagelser = true, platform = process.platform } = {}) {
+  const R = regler({ ekstraMapper, platform });
   const ud = structuredClone(erObjekt(nu) ? nu : {});
   if (!erObjekt(ud.permissions)) ud.permissions = {};
   ud.permissions.deny = union(ud.permissions.deny, R.permissions.deny).filter((r) => !FJERNEDE_REGLER.includes(r));
@@ -245,7 +257,7 @@ export function flet(nu, { konfig, ekstraMapper = [], fjernUndtagelser = true } 
   }
   if (!erObjekt(ud.sandbox)) ud.sandbox = {};
   ud.sandbox.enabled = true;
-  ud.sandbox.failIfUnavailable = true;
+  ud.sandbox.failIfUnavailable = R.sandbox.failIfUnavailable; // true, undtagen på Windows (se WINDOWS_SPOERG)
   ud.sandbox.allowUnsandboxedCommands = true;
   if (!erObjekt(ud.sandbox.filesystem)) ud.sandbox.filesystem = {};
   ud.sandbox.filesystem.denyRead = union(ud.sandbox.filesystem.denyRead, R.sandbox.filesystem.denyRead);

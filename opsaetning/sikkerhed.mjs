@@ -51,6 +51,8 @@ Hvorfor:
   • Sandkassen: deny-reglerne gælder Claudes egne værktøjer, men et script (python, node) i Bash kan gå udenom.
     Sandkassen låser Bash på styresystemets niveau. failIfUnavailable: Claude Code starter ikke, hvis sandkassen ikke
     kan startes (i stedet for at køre uden). allowUnsandboxedCommands=false: Claude kan ikke bede om at køre udenfor.
+    Windows (0.8.3): sandkassen findes kun i WSL2. Derfor starter Claude Code på Windows uden sandkasse
+    (failIfUnavailable=false), og til gengæld spørger Claude Code dig før HVER kommando (ask: Bash, PowerShell, Monitor).
     Internet: kommandoer må gerne bruge internettet (Claude Code spørger første gang pr. domæne), undtagen *.supabase.co.
 `;
 

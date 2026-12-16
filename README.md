@@ -76,6 +76,7 @@ Casper kan fortryde enhver gemt rettelse.
 - **"Alekos: sikkerhedsreglerne er opdateret":** genstart VS Code-vinduet.
 - **"Alekos: sikkerhedsreglerne kunne ikke sættes":** ring til Casper. Vagten virker stadig.
 - **Claude Code vil ikke starte** ("sandbox required but unavailable"): sandkassen kan ikke starte på din Mac. Ring til Casper.
+  På Windows sker det ikke fra 0.8.3: Claude Code starter uden sandkasse, men spørger dig før hver kommando.
 - **Internet i kommandoer:** første gang en kommando vil på et nyt domæne, spørger Claude Code dig. Kun Supabase er spærret.
 - **En fil fra en mail:** gem vedhæftningen i Overførsler først, eller træk filen direkte ind i chatten. Skal filen op i
   Admin (fx en togbillet), lægger Claude den selv op via Claude in Chrome efter dit ja — du skal bare være logget ind
@@ -127,6 +128,12 @@ servernavn. Ved `ret_fagviden` lægger vagten udgaven i argumentet `_alekos_plug
 **Stop meldes (0.8.2):** hvert stop fra vagten sendes til serveren (`alekos/vagt_stop`) fra en løsrevet proces
 (`plugins/alekos/hooks/meld-stop.mjs`), så vagten aldrig venter. Kun en fast etiket fra koden, en kategori, værktøjsnavnet
 og udgaven — aldrig adresser, kommandoer eller samtaletekst. Serveren afgør, om det gemmes.
+
+**Windows (0.8.3, Caspers beslutning 16.12.2026):** Claude Codes sandkasse findes ikke på almindelig Windows (kun i WSL2),
+så `failIfUnavailable=true` stoppede Claude Code helt. Kun på Windows sætter fletningen nu `failIfUnavailable=false` og
+lægger `Bash`, `PowerShell` og `Monitor` i `permissions.ask`, så hver kommando kræver et ja (ask vinder over allow og gælder
+også i bypass-tilstand). `sandbox.enabled` er stadig true, så sandkassen tages i brug af sig selv, når Windows får den.
+Mac og Linux er uændret. Test: `node test/platform-test.mjs`.
 
 **Nødveje:** `node plugins/alekos/scripts/login.mjs` (login i Terminal, hvis browserloginet ikke virker) og
 `node opsaetning/sikkerhed.mjs` (sætter reglerne efter et "ja").
