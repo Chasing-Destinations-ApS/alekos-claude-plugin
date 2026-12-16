@@ -564,6 +564,25 @@ chkw "$(j Grep '{"pattern":"HEAD~1","path":"src"}')" 0; chkw "$(j Grep '{"patter
 chkw "$(j Grep '{"pattern":"Local Settings","path":"src"}')" 0; chkw "$(j Grep '{"pattern":"powershell/modules","path":"src"}')" 0
 rw "$P/RAPPOR~1.DOC" 0; rw "/D/data/RAPPOR~1.DOC" 0; rw "$S/Documents/RAPPOR~1.DOC" 2
 
+# 0.8.3 afsluttende kontrol: APFS folder ſ (U+017F) → s og ligaturer (ﬁ, ﬆ) → fi, st. Rigtigt filsystem (testmappen er
+# på Macens APFS): Write til .git/hookſ lander i .git/hooks. Vagten bruger realpath.native + NFKC.
+mkdir -p "$P/.git/hooks" "$S/.ssh" "$S/.config/x" "$P/.husky" "$P/.vscode"; touch "$S/.ssh/id_rsa" "$S/.zsh_history" "$P/.mcp.json"
+w Write "$P/.git/hookſ/pre-commit" 2; w Write "$S/.claude.jſon" 2; w Write "$P/.mcp.jſon" 2; w Write "$P/.huſky/pre-commit" 2
+w Write "$P/.vſcode/tasks.json" 2; w Write "$S/.claude/ſettings.json" 2; w Write "$P/.GIT/HOOKS/pre-commit" 2
+r "$S/.ſsh/id_rsa" 2; r "$S/.conﬁg/x/y" 2; r "$S/.zsh_hiﬆory" 2; r "$S/.SSH/id_rsa" 2
+chk "$(j Grep "$(python3 -c 'import json,sys;print(json.dumps({"pattern":"x","path":sys.argv[1]}))' "$S/.ſsh")")" 2
+chk "$(j Glob "$(python3 -c 'import json,sys;print(json.dumps({"pattern":sys.argv[1]}))' "$S/.ſsh/*")")" 2
+UPL="$(python3 -c 'import json,sys;print(json.dumps({"paths":[sys.argv[1]],"ref":"x","tabId":1}))' "$S/.ſsh/id_rsa")"; chk "$(j mcp__claude-in-chrome__file_upload "$UPL")" 2
+# .git/config og .git/info: skrivning spærret, læsning tilladt; git config med nøgler, der kører kode
+w Write "$P/.git/config" 2; w Edit "$P/.git/info/attributes" 2; w Write "$P/.git/info/exclude" 2; r "$P/.git/config" 0
+w Write "$P/.gitattributes" 0; w Write "$P/src/config" 0
+b 'echo "[core] hooksPath=x" >> .git/config' 2; b 'git config core.hooksPath .evil' 2; b 'git config --local core.fsmonitor ./x.sh' 2
+b 'git config filter.x.clean ./x.sh' 2; b 'tee -a .git/info/attributes < a' 2; b 'sed -i "" s/a/b/ .git/config' 2
+b 'git config user.name Santi' 0; b 'cat .git/config' 0; b 'git config --get remote.origin.url' 0; b 'git status' 0
+# Windows: 8.3-navne for beskyttede navne, også i arbejdsmappen
+ww "$P/GIT~1/hooks/pre-commit" 2; ww "$P/CLAUDE~1/settings.local.json" 2; ww "$P/MCP~1.JSO" 2; ww "$P/VSCODE~1/tasks.json" 2
+ww "$P/HUSKY~1/pre-commit" 2; ww "$P/ALEKOS~1.COD" 2; ww "$P/RAPPOR~1.DOC" 0; ww "$P/src/b.ts" 0
+
 rm -rf "$S"
 # 0.7.1: /claude-forbind og /claude-adgang i al Chrome-tekst og JS (også pushState/links); almindelig tekst er fri
 HA='["*"]'

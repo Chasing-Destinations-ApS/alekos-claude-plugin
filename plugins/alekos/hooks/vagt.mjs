@@ -102,6 +102,8 @@ const BASH = [
   [/(^|[\s"'=\/])\.claude(\.json)?(\/|\s|"|'|$)/im, "Claude Codes indstillinger", "indstillinger"],
   [/(^|[\s"'=\/])\.mcp\.json\b/i, "MCP-opsætning (.mcp.json)", "indstillinger"],
   [/\.git\/hooks|\.husky\b|\.vscode\/(tasks|settings|launch)\.json|\.code-workspace\b/i, "git-hooks/VS Code-opsætning (kode der kører uden sandkasse)", "kode_uden_sandkasse"],
+  // 0.8.3: skrivning til .git/config og .git/info, og git config-nøgler der kører kode (hooksPath, fsmonitor, filtre …).
+  [/(>|\btee\b|\bcp\b|\bmv\b|\bsed\b[^\n|;&]*\s-i|\bperl\b[^\n|;&]*\s-i|set-content|add-content|out-file|copy-item|move-item)[^\n|;&]*\.git\/(config\b|info\/)|\bgit\b[^\n|;&]*\bconfig\b[^\n|;&]*\b(core\.(hookspath|fsmonitor|sshcommand|pager|editor|askpass|gitproxy)|filter\.|diff\.[^\s]*\.textconv|alias\.|include\.path|includeif)/i, ".git/config (kode der kører senere)", "kode_uden_sandkasse"],
 ];
 
 const SKRIVE_VAERKTOEJER = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -553,11 +555,14 @@ function winSti(s) {
 function stiTekst(s) {
   return WIN ? winSti(normaliser(s)) : normaliser(s);
 }
-/** Sammenligningsform: "/" som skilletegn, små bogstaver på macOS/Windows. */
+/** Sammenligningsform: "/" som skilletegn; på macOS/Windows NFKC (ſ → s, ﬁ → fi, som APFS) og små bogstaver. */
 function kanon(p) {
   const k = tilSkraa(p);
-  return FOLD ? k.toLowerCase() : k;
+  return FOLD ? k.normalize("NFKC").toLowerCase() : k;
 }
+// Filsystemets egne navne (macOS: realpath(3) giver de lagrede navne, så .git/hookſ → .git/hooks; Windows:
+// GetFinalPathNameByHandle, som også folder 8.3-navne ud). Linux uændret (JS-udgaven).
+const rigtigSti = FOLD && fs.realpathSync.native ? fs.realpathSync.native : fs.realpathSync;
 const KAN = (p) => kanon(path.resolve(p));
 function underK(k, rodK) {
   return k === rodK || k.startsWith(rodK.endsWith("/") ? rodK : rodK + "/");
@@ -571,12 +576,12 @@ function stier(raw, cwd0, medForaelder = true) {
   const abs = path.resolve(cwd0 || process.cwd(), stiTekst(raw));
   ud.push(abs);
   try {
-    ud.push(fs.realpathSync(abs));
+    ud.push(rigtigSti(abs));
   } catch {
     // Findes ikke endnu (fx Write): følg den nærmeste eksisterende forælder.
     let d = path.dirname(abs);
     while (medForaelder && d !== path.dirname(d)) {
-      try { ud.push(path.join(fs.realpathSync(d), path.relative(d, abs))); break; } catch { d = path.dirname(d); }
+      try { ud.push(path.join(rigtigSti(d), path.relative(d, abs))); break; } catch { d = path.dirname(d); }
     }
   }
   return ud.map((n) => ({ n, k: kanon(n) }));
@@ -593,6 +598,16 @@ function kortNavnUnderHjem(k, cwd0) {
   const brugere = H.slice(0, H.lastIndexOf("/"));
   if (brugere && k.startsWith(brugere + "/")) return KORT_NAVN.test(k.slice(brugere.length + 1).split("/")[0]); // hjemmemappen selv
   return false;
+}
+/** 0.8.3: kort 8.3-navn for et beskyttet navn (GIT~1 = .git, CLAUDE~1, MCP~1.JSO, VSCODE~1, HUSKY~1, *.COD) — overalt. */
+const BESKYTTEDE_NAVNE = ["git", "claude", "mcp", "vscode", "husky", "ssh", "config", "aws", "docker", "supabase", "env"];
+function kortBeskyttet(k) {
+  return k.split("/").some((d) => {
+    const m = d.toLowerCase().match(/^([^~\/]{1,6})~\d+(\.([^\/]{0,3}))?$/);
+    if (!m) return false;
+    const base = m[1].replace(/^\./, "");
+    return m[3] === "cod" || BESKYTTEDE_NAVNE.some((b) => b.startsWith(base) && base.length >= Math.min(3, b.length));
+  });
 }
 /** Stilignende ord i kommandotekst (med anførselstegn som ét ord), normaliseret som stier — kun Windows. */
 function kommandoStier(cmd) {
@@ -772,7 +787,7 @@ if (tool === "Grep" || tool === "Glob") {
     if (rk === hjemK) {
       // Grep fra hjemmemappen går i alle undermapper, også ~/Library — vælg en mappe.
       if (tool === "Grep") bloker("Grep i hele hjemmemappen (vælg en mappe, fx ~/Downloads eller ~/Documents)", "soeg_hjemmemappe");
-      const foerste = (moenster || "*").split("/")[0];
+      const foerste = (FOLD ? (moenster || "*").normalize("NFKC") : moenster || "*").split("/")[0];
       const fredet = [...(WIN ? ["AppData"] : []), "Library", ".ssh", ".config", ".aws", ".docker", ".supabase", ".mozilla", ".claude", "Hemmeligt", ".gnupg"];
       if (foerste === "**" || fredet.some((n) => globKanRamme(foerste, n))) {
         bloker("søgning, der kan nå ~/Library eller skjulte mapper (søg fx i ~/Downloads eller ~/Documents)", "soeg_library");
@@ -795,7 +810,11 @@ const med = (d, v) => { if (!d.includes(v)) d.push(v); };
 const kmdDele = erBash ? [normaliser(inp.command)] : [];
 if (WIN && erBash) { med(kmdDele, winUdgave(normaliser(inp.command))); for (const s of kommandoStier(inp.command)) med(kmdDele, s); }
 const stiDele = [];
-for (const k of stiFelter) if (typeof inp[k] === "string") { stiDele.push(normaliser(inp[k])); if (WIN) med(stiDele, stiTekst(inp[k])); }
+for (const k of stiFelter) if (typeof inp[k] === "string") {
+  stiDele.push(normaliser(inp[k]));
+  if (WIN) med(stiDele, stiTekst(inp[k]));
+  if (FOLD) for (const x of [...stiDele]) med(stiDele, x.normalize("NFKC")); // ſ/ligaturer, som filsystemet folder
+}
 const soegDele = [];
 for (const k of soegFelter) if (typeof inp[k] === "string") { soegDele.push(normaliser(inp[k])); if (WIN) med(soegDele, winUdgave(normaliser(inp[k]))); }
 const filDele = tekster.map(normaliser); // de gamle (Mac-)regler gælder som før for alle felter
@@ -812,7 +831,9 @@ for (const del of stiDele) for (const [re, navn] of STIER_AKTIVE) if (mLinje(re)
 for (const del of soegDele) for (const [re, navn] of STIER) if (mLinje(re).test(del)) bloker(navn, navn);
 // 0.8.3 (Windows): korte 8.3-navne under hjemmemappen i filværktøjernes stier (ikke søgetekst).
 if (WIN) for (const k of stiFelter) {
-  if (typeof inp[k] === "string" && inp[k] && kortNavnUnderHjem(stier(inp[k], cwd, false)[0].k, cwd)) bloker("kort 8.3-navn i en sti (fx APPDAT~1)", "noegle_data");
+  if (typeof inp[k] !== "string" || !inp[k]) continue;
+  const k0 = stier(inp[k], cwd, false)[0].k;
+  if (kortNavnUnderHjem(k0, cwd) || kortBeskyttet(k0)) bloker("kort 8.3-navn i en sti (fx APPDAT~1, GIT~1)", "noegle_data");
 }
 
 // Filværktøjer: absolutte og opløste stier.
@@ -836,7 +857,10 @@ for (const k of ["file_path", "path", "notebook_path"]) {
       const deler = kp.split("/");
       const iClaudeMappe = deler.includes(".claude");
       const configFil = /^(\.mcp\.json|\.claude\.json)$|\.code-workspace$/i.test(deler.at(-1));
-      const koerbarKode = deler.includes(".husky") || kp.includes("/.git/hooks") ||
+      // 0.8.3: .git/config (core.hooksPath, fsmonitor, filtre) og .git/info/* kører også kode senere. Read er stadig tilladt.
+      const gi = deler.lastIndexOf(".git");
+      const gitOpsaetning = gi >= 0 && ((deler[gi + 1] === "config" && deler.length === gi + 2) || deler[gi + 1] === "info");
+      const koerbarKode = deler.includes(".husky") || kp.includes("/.git/hooks") || gitOpsaetning ||
         /\/\.vscode\/(tasks|settings|launch)\.json$/i.test(kp);
       if (koerbarKode) bloker("ændring af git-hooks/VS Code-opsætning (kode der kører uden sandkasse)", "git_hooks_vscode");
       // 0.4.0: egne skills, agents, kommandoer og CLAUDE.md må rettes (som i dag) — men aldrig med hooks (de kører

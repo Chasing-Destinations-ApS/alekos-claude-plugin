@@ -169,7 +169,12 @@ programmer i `AppData/Local/Programs` køres (fx Python), men aldrig `Programs/.
 kommandotekst på Windows) går gennem samme funktion (`stier()` i `hooks/vagt.mjs`): variabler foldes ud, og på Windows
 fjernes `\\?\`-præfiks, NTFS-strømme (`::$DATA`) og punktum/mellemrum sidst i hvert stielement; `.`/`..` løses op og
 symlinks slås op. Sammenligningen skelner ikke store/små bogstaver på macOS og Windows (filsystemerne gør det heller ikke),
-så fx `~/.CLAUDE/settings.json` nu også er spærret på Mac. Regler, der giver adgang (egne skills, plan-filer, OneDrive),
+så fx `~/.CLAUDE/settings.json` nu også er spærret på Mac. Stier opløses med filsystemets egne navne
+(`realpath.native`) og sammenlignes efter NFKC, fordi APFS også folder fx `ſ` → `s` og `ﬁ` → `fi` (`.git/hookſ` = `.git/hooks`);
+på Windows folder samme kald 8.3-navne ud, og 8.3-navne for beskyttede navne (`GIT~1`, `CLAUDE~1`, `MCP~1.JSO` …) spærres
+overalt. Skrivning til `.git/config` og `.git/info/*` er spærret (også `git config` med nøgler, der kører kode, fx
+`core.hooksPath`, `core.fsmonitor`, `filter.*`, `alias.*`); læsning er tilladt. `.gitattributes` er ikke spærret, fordi
+filtre kræver en nøgle i `.git/config`. Regler, der giver adgang (egne skills, plan-filer, OneDrive),
 bruger stadig de rigtige bogstaver, så det kun gør vagten strammere. Profilmapperne `Documents/WindowsPowerShell` og
 `Documents/PowerShell`, variablen profile i alle stavemåder og `Install-Module` er spærret på Windows.
 Mac og Linux er ellers uændret. Test: `node test/platform-test.mjs` (og Windows-afsnittene i vagt- og opstart-testen).
