@@ -82,9 +82,9 @@ Casper kan fortryde enhver gemt rettelse.
   1. Tryk Windows-tasten + R, skriv `notepad %USERPROFILE%\.claude\settings.json` og tryk Enter.
   2. Find linjen `"failIfUnavailable": true,` (den står under `"sandbox"`). Ret `true` til `false`. Gem (Ctrl + S).
   3. Start Claude Code i VS Code igen.
-  4. Skriv i chatten: `/plugin marketplace update alekos-intern` og tryk Enter. Skriv derefter `/plugin list` og
-     tjek, at der står alekos 0.8.3 eller nyere. Står der en ældre udgave: skriv `/plugin manage`, vælg alekos og
-     "Update now" (i VS Code kan det også hedde `/plugins`).
+  4. Skriv i chatten: `/plugin marketplace update alekos-intern` og tryk Enter (det henter kun listen). Skriv derefter
+     `/plugin manage`, vælg alekos og "Update now" (i VS Code kan det også hedde `/plugins`). Tjek med `/plugin list`,
+     at der står alekos 0.8.3 eller nyere.
   5. Den gamle udgave har nu sat linjen tilbage til `true`. Gentag trin 1 og 2 én gang til.
   6. Genstart VS Code-vinduet (Ctrl + Shift + P → Developer: Reload Window). Fra nu af holder pluginet selv linjen på
      `false`, og Claude spørger dig før hver kommando.
@@ -158,9 +158,13 @@ Hele AppData er spærret for vagten (Roaming, Local, LocalLow) undtagen `AppData
 filer); permission-reglerne kan ikke lave den undtagelse (deny vinder), så `LAAST_WINDOWS` har Roaming, LocalLow og de
 kendte mapper i Local, og vagten er den fulde lås. OneDrive på Windows (`~/OneDrive*`) har samme regler som Mac-stien.
 Selvopdateringen springes over på Windows (den bruger `/bin/ps` og `/bin/sh`); i stedet minder pluginet højst én gang om
-ugen om `/plugin marketplace update alekos-intern`. **Vagten er mønsterbaseret**: den kan narres (fx med jokertegn i stier,
+ugen om `/plugin marketplace update alekos-intern` og derefter `/plugin manage` → alekos → "Update now" (marketplace update
+opdaterer kun listen). **Vagten er mønsterbaseret**: den kan narres (fx med jokertegn i stier,
 8.3-korte navne som `APPDAT~1` eller variabler, der samles under kørslen). Det reelle værn på Windows er, at hver kommando
-kræver et ja.
+kræver et ja. Vagten spærrer desuden PowerShell-profiler og -moduler (`*/PowerShell/*profile*.ps1`,
+`*/WindowsPowerShell/…`, `$PROFILE`), de gamle genveje `Local Settings`/`Application Data`, korte 8.3-navne (`APPDAT~1`)
+i filværktøjernes stier og fjerner punktum/mellemrum sidst i stielementer, som Windows gør. I kommandotekst må
+programmer i `AppData/Local/Programs` køres (fx Python), men aldrig `Programs/..`.
 Mac og Linux er uændret. Test: `node test/platform-test.mjs` (og Windows-afsnittene i vagt- og opstart-testen).
 
 **Nødveje:** `node plugins/alekos/scripts/login.mjs` (login i Terminal, hvis browserloginet ikke virker) og

@@ -361,7 +361,7 @@ function windowsOpdateringsBesked() {
     fs.writeFileSync(maerke, new Date().toISOString() + "\n", { flag: "wx", mode: 0o600 });
   } catch { return; } // kan mærket ikke skrives, siges intet (hellere tavs end hver start)
   besked(`Alekos: hent den nyeste udgave af pluginet (én gang om ugen): skriv /plugin marketplace update ${MARKEDSPLADS} i chatten, ` +
-    `og genstart derefter VS Code-vinduet (Ctrl + Shift + P → Developer: Reload Window).`);
+    `derefter /plugin manage → alekos → "Update now", og genstart til sidst VS Code-vinduet (Ctrl + Shift + P → Developer: Reload Window).`);
 }
 
 function opdaterIBaggrunden() {

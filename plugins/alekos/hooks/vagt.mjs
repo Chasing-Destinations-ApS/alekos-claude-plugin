@@ -58,7 +58,18 @@ const STIER = [
 // Resten af LAAST (~/.ssh, ~/.config, ~/.aws, ~/.docker, ~/.supabase, ~/Hemmeligt, ~/.mozilla) har samme sti på Windows.
 const STIER_WINDOWS = [
   [/(^|\/)appdata\/(roaming|locallow|local(?!\/temp(\/|$)))(\/|$)/i, "app-/browserdata eller nøglering i AppData", "noegle_data"],
-  [/(^|\/)appdata\/local\/temp\/(.*\/)?\.\.(\/|$)/i, "vej ud af AppData/Local/Temp", "noegle_data"],
+  [/(^|\/)appdata\/local\/(temp|programs)\/(.*\/)?\.\.(\/|$)/i, "vej ud af AppData/Local/Temp eller Programs", "noegle_data"],
+  // Kontrolfund 16.12.2026: de gamle genveje i hjemmemappen peger ind i AppData (Local Settings → Local, Application Data
+  // → Roaming, Cookies, Start Menu). Spærres uanset placering (findes ikke i almindelige projektmapper).
+  [/(^|\/)(local settings|application data)(\/|$)/i, "genvej til AppData (Local Settings/Application Data)", "noegle_data"],
+  // PowerShell-profiler og -moduler kører kode ved hver start af PowerShell (som ~/.zshrc). Alle profilnavne.
+  [/(^|\/)(windows)?powershell\/([^\/]*profile[^\/]*\.ps1|modules)(\/|$|["'\s])/i, "PowerShell-profil/-modul (kører ved hver start)", "kode_uden_sandkasse"],
+];
+// 0.8.3 (kontrolfund 16.12.2026): i KOMMANDOTEKST må installerede programmer i AppData/Local/Programs køres (fx
+// Python eller VS Codes code.cmd). Gælder ikke Read/Write/Grep/Glob. Programs/.. er stadig spærret (regel ovenfor).
+const STIER_WINDOWS_KOMMANDO = [
+  [/(^|\/)appdata\/(roaming|locallow|local(?!\/(temp|programs)(\/|$)))(\/|$)/i, "app-/browserdata eller nøglering i AppData", "noegle_data"],
+  ...STIER_WINDOWS.slice(1),
 ];
 // Mønstre er billige stikprøver — det reelle værn på Windows er, at hver kommando kræver et ja (ask-reglen i regler.mjs).
 const BASH_WINDOWS = [
@@ -67,6 +78,7 @@ const BASH_WINDOWS = [
   [/\b(iex|invoke-expression)\b[\s\S]*(frombase64string|base64)|(frombase64string|base64)[\s\S]*\b(iex|invoke-expression)\b/i, "kørsel af kodet tekst (iex + base64)", "kode_uden_sandkasse"],
   [/currentversion\/+run(once)?\b|\bschtasks(\.exe)?\b[^\n]*\/create\b|\b(register|new)-scheduledtask\b/i, "autostart eller planlagt opgave (kører senere uden spørgsmål)", "kode_uden_sandkasse"],
   [/\bsend-mailmessage\b/i, "afsendelse af mail fra en kommando", "kode_uden_sandkasse"],
+  [/\$profile\b/i, "PowerShell-profilen ($PROFILE, kører ved hver start)", "kode_uden_sandkasse"],
   [/environment\]::getfolderpath|historysavepath|psreadline/i, "Windows-mapper/kommandohistorik slået op via PowerShell", "noegle_data"],
 ];
 
@@ -503,7 +515,19 @@ function winUdgave(s) {
     .replace(/\$\{?(env:)?(appdata)\}?|%appdata%/gi, `${hjem}/AppData/Roaming`)
     .replace(/\$\{?(env:)?(userprofile|home)\}?|%(userprofile|home)%/gi, hjem)
     .replaceAll("\\", "/")
-    .replace(/(^|[\s"'=:(])~(?=\/|$)/g, `$1${hjem}`);
+    .replace(/(^|[\s"'=:(])~(?=\/|$)/g, `$1${hjem}`)
+    // Windows ignorerer punktum og mellemrum sidst i et stielement (AppData.\Local.\ = AppData\Local\); "." og ".." bevares.
+    .replace(/([^\/\s.][^\/]*?)[. ]+(?=\/)/g, "$1")
+    .replace(/([^\/\s.][^\/\s]*?)\.+(?=["'\s]|$)/g, "$1");
+}
+
+/** 0.8.3: et kort 8.3-navn (fx APPDAT~1) i en sti under hjemmemappen kan pege hvor som helst — spærres på Windows. */
+const KORT_NAVN = /^[^\/]{1,8}~\d+(\.[^\/]{0,3})?$/;
+function harKortNavn(p) {
+  let rest = winUdgave(p).toLowerCase();
+  const praefikser = [HOME, process.env.TEMP, process.env.TMP].filter(Boolean).map((x) => winUdgave(x).toLowerCase().replace(/\/+$/, ""));
+  for (const f of praefikser.sort((a, b) => b.length - a.length)) if (rest === f || rest.startsWith(f + "/")) { rest = rest.slice(f.length); break; }
+  return rest.split("/").some((d) => KORT_NAVN.test(d));
 }
 
 function normaliser(s) {
@@ -656,6 +680,7 @@ if (["ReadMcpResourceTool", "ReadMcpResourceDirTool", "ListMcpResourcesTool"].in
 const erBash = tool === "Bash" || tool === "Monitor" || tool === "PowerShell";
 const WIN = process.platform === "win32" || tool === "PowerShell";
 const STIER_AKTIVE = WIN ? [...STIER, ...STIER_WINDOWS] : STIER;
+const STIER_KOMMANDO_AKTIVE = WIN ? [...STIER, ...STIER_WINDOWS_KOMMANDO] : STIER;
 const BASH_AKTIVE = WIN ? [...BASH, ...BASH_WINDOWS] : BASH;
 if (erBash && typeof inp.command !== "string") bloker("kommando, der ikke er tekst", "ugyldigt_kald");
 
@@ -713,16 +738,27 @@ if (tool === "Grep" || tool === "Glob") {
   }
 }
 const tekster = [];
-if (erBash) tekster.push(inp.command);
 for (const k of ["file_path", "path", "notebook_path", "pattern", "glob", "url"]) if (typeof inp[k] === "string") tekster.push(inp[k]);
-const dele = tekster.map(normaliser);
-if (WIN) for (const d of [...dele]) { const v = winUdgave(d); if (!dele.includes(v)) dele.push(v); }
+const udgaver = (liste) => {
+  const d = liste.map(normaliser);
+  if (WIN) for (const x of [...d]) { const v = winUdgave(x); if (!d.includes(v)) d.push(v); }
+  return d;
+};
+const kmdDele = udgaver(erBash ? [inp.command] : []);
+const filDele = udgaver(tekster);
+const dele = [...kmdDele, ...filDele];
 const tekst = dele.join("\n");
 
 if (tool === "WebFetch" && /supabase\.(co|in|com)\b/i.test(tekst)) bloker("direkte kald til Supabase", "direkte kald til Supabase");
 
 // Tekst-tjek (alle værktøjer).
-for (const del of dele) for (const [re, navn] of STIER_AKTIVE) if (new RegExp(re.source, re.flags.includes("m") ? re.flags : re.flags + "m").test(del)) bloker(navn, navn);
+const mLinje = (re) => new RegExp(re.source, re.flags.includes("m") ? re.flags : re.flags + "m");
+for (const del of kmdDele) for (const [re, navn] of STIER_KOMMANDO_AKTIVE) if (mLinje(re).test(del)) bloker(navn, navn);
+for (const del of filDele) for (const [re, navn] of STIER_AKTIVE) if (mLinje(re).test(del)) bloker(navn, navn);
+// 0.8.3 (Windows): korte 8.3-navne under hjemmemappen i filværktøjernes stier.
+if (WIN) for (const k of ["file_path", "path", "notebook_path", "pattern", "glob"]) {
+  if (typeof inp[k] === "string" && harKortNavn(inp[k])) bloker("kort 8.3-navn i en sti (fx APPDAT~1)", "noegle_data");
+}
 
 // Filværktøjer: absolutte og opløste stier.
 for (const k of ["file_path", "path", "notebook_path"]) {

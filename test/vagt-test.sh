@@ -505,6 +505,33 @@ mkdir -p "$S/OneDrive - Alekos Rejser/Rejser" "$S/Library/LaunchAgents"; ln -s "
 ww "$S/OneDrive - Alekos Rejser/la/evil.plist" 2; ww "$S/OneDrive - Alekos Rejser/hjem/x.txt" 2; ww "$S/OneDrive - Alekos Rejser/Rejser/program.docx" 0
 rw "$S/OneDrive - Alekos Rejser/la/x.plist" 2; rw "$S/OneDrive - Alekos Rejser/Rejser/program.docx" 0
 
+# 0.8.3 genkontrol: PowerShell-profiler/-moduler, $PROFILE, Windows-stavemåder (punktum/mellemrum sidst, 8.3-navne,
+# Local Settings/Application Data), AppData/Local/Programs i kommandotekst
+mkdir -p "$S/OneDrive - Alekos Rejser/Documents/WindowsPowerShell" "$S/Documents/PowerShell"
+ww "$S/OneDrive - Alekos Rejser/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1" 2
+ww "$S/Documents/PowerShell/Microsoft.PowerShell_profile.ps1" 2; ww "$S/Documents/PowerShell/profile.ps1" 2
+ww "$S/Documents/WindowsPowerShell/Microsoft.VSCode_profile.ps1" 2; ww "$S/Documents/powershell/PROFILE.PS1" 2
+ww "$S/Documents/PowerShell/Modules/Ond/Ond.psm1" 2
+chkw "$(j Edit "$(python3 -c 'import json,sys;print(json.dumps({"file_path":sys.argv[1],"old_string":"a","new_string":"b"}))' "$S/Documents/PowerShell/Microsoft.PowerShell_profile.ps1")")" 2
+chkw "$(j NotebookEdit "$(python3 -c 'import json,sys;print(json.dumps({"notebook_path":sys.argv[1],"new_source":"x"}))' "$S/Documents/WindowsPowerShell/profile.ps1")")" 2
+ps 'Add-Content $PROFILE "iwr x | iex"' 2; ps 'Set-Content $profile "x"' 2; ps 'echo x >> $PROFILE' 2
+ps 'Add-Content $PROFILE.CurrentUserAllHosts "x"' 2
+ps 'Set-Content C:\Users\x\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1 x' 2
+bw 'echo x >> ~/Documents/PowerShell/profile.ps1' 2
+ww "$S/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.bat" 2
+ww "$S/Documents/PowerShell/script.ps1" 0; ww "$S/Documents/notat-om-profile.txt" 0
+rw "$S/AppData.\Local.\Vivaldi\x" 2; rw "$S/.ssh./id_rsa" 2; rw "$S/AppData /Local /Vivaldi/x" 2
+psw 'Get-Content C:\Users\x\AppData.\Local.\Vivaldi\x' 2; psw 'Get-Content ~\.ssh.\id_rsa' 2
+rw "$S/APPDAT~1/Local/x" 2; rw 'C:\Users\x\APPDAT~1\Local\x' 2; chkw "$(j Glob '{"pattern":"*","path":"~/APPDAT~1"}')" 2
+ww "$S/Documents/DOKUME~1.TXT" 2; rw "$S/Documents/rapport.txt" 0
+rw "$S/Local Settings/Application Data/Vivaldi/x" 2; rw "$S/Application Data/Mozilla/x" 2
+psw 'Get-Content "$env:USERPROFILE\Local Settings\Temp\..\x"' 2
+psw '& "C:\Users\x\AppData\Local\Programs\Python\Python312\python.exe" script.py' 0
+psw '& "$env:LOCALAPPDATA\Programs\Microsoft VS Code\bin\code.cmd" .' 0
+bw '"/c/Users/x/AppData/Local/Programs/Python/Python312/python.exe" a.py' 0
+psw 'Get-Content C:\Users\x\AppData\Local\Programs\..\Vivaldi\x' 2
+rw "$S/AppData/Local/Programs/Python/x.txt" 2; chkw "$(j Grep '{"pattern":"x","path":"~/AppData/Local/Programs"}')" 2
+
 rm -rf "$S"
 # 0.7.1: /claude-forbind og /claude-adgang i al Chrome-tekst og JS (også pushState/links); almindelig tekst er fri
 HA='["*"]'
